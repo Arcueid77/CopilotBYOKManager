@@ -303,6 +303,8 @@ pub(crate) fn merge_selected(
                     models: p.models.iter().map(|m| m.to_spec()).collect(),
                     secret_ref: format!("connection:{id}"),
                     has_secret: false,
+                    secret_revision: 0,
+                    header_revision: 0,
                     created_at: now,
                     updated_at: now,
                 };

@@ -38,6 +38,9 @@ fn proof(write: &PreparedWrite, c: &Connection, projection: &str) -> TargetOwner
         target_kind: crate::domain::ClientKind::CopilotCli,
         resource_id: ownership::resource_id(&write.resource),
         projection_fingerprint: projection.into(),
+        structure_fingerprint: None,
+        secret_revision: None,
+        header_revision: None,
         target_fingerprint: "f".repeat(64),
         deployed_at: chrono::Utc::now(),
     }
@@ -298,6 +301,7 @@ fn projected_fingerprint_uses_registry_after_bytes_and_external_edits_invalidate
             app_model_removals: Vec::new(),
             app_scope_confirmation: false,
             app_recreates_provider: false,
+            app_storage_protection: None,
             created_at: chrono::Utc::now(),
         };
         let mut plans = PlanStore::default();

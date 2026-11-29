@@ -18,6 +18,12 @@ pub struct TargetOwnership {
     pub target_kind: ClientKind,
     pub resource_id: String,
     pub projection_fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_revision: Option<u64>,
     pub target_fingerprint: String,
     pub deployed_at: DateTime<Utc>,
 }
@@ -27,7 +33,7 @@ pub fn resource_id(resource: &transaction::Resource) -> String {
 }
 
 pub fn conflict() -> AppError {
-    AppError::Config("Cannot confirm ownership of this provider configuration (missing, conflicting or foreign ownership metadata). No target was written".into())
+    AppError::OwnershipConflict
 }
 
 /// Ownership identifies the group we may update; its old content is not an
@@ -92,6 +98,8 @@ pub fn validate(
                 &record.target_fingerprint,
             ]
             .iter()
+            .copied()
+            .chain(record.structure_fingerprint.iter())
             .any(|value| value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()))
             || !identities.insert((&record.target_id, &record.connection_id))
             || (record.target_kind == ClientKind::GithubCopilotApp
@@ -117,6 +125,9 @@ mod tests {
             target_kind: ClientKind::VsCodeCopilot,
             resource_id: "resource".into(),
             projection_fingerprint: "old-content".into(),
+            structure_fingerprint: None,
+            secret_revision: None,
+            header_revision: None,
             target_fingerprint: "old-target".into(),
             deployed_at: Utc::now(),
         };

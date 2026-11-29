@@ -33,6 +33,68 @@ fn vscode_direct_edits_reject_duplicate_members_in_json_or_json5() {
 }
 
 #[test]
+fn editing_an_owned_client_group_preserves_the_published_baseline_for_review() {
+    use crate::{commands, deployment::publication::SyncState, domain::ConnectionInput};
+    crate::secrets::with_fake_credentials(|| {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = isolated(root.path());
+        let path = root.path().join("chatLanguageModels.json");
+        let target = crate::deployment::tests::target(&path);
+        state.test_targets = Some(vec![target.clone()]);
+        let c = crate::deployment::tests::connection();
+        let saved = state
+            .store()
+            .unwrap()
+            .upsert_connection(ConnectionInput {
+                id: None,
+                name: c.name,
+                base_url: c.base_url,
+                provider_kind: c.provider_kind,
+                protocol: c.protocol,
+                headers: c.headers,
+                models: c.models,
+                api_key: Some("owned-fixture-key".into()),
+                clear_secret: false,
+            })
+            .unwrap();
+        let preview = || {
+            commands::review_publication(&state, &saved.id, std::slice::from_ref(&target.id))
+                .unwrap()
+        };
+        commands::apply_reviewed_publication(&state, &preview().id, true, Default::default())
+            .unwrap();
+        let baseline = state.store().unwrap().ownership().to_vec();
+        assert_eq!(
+            commands::dashboard_snapshot(&state)
+                .unwrap()
+                .client_configurations[0]
+                .sources[0]
+                .sync_state,
+            SyncState::Current
+        );
+        let resolve =
+            |_: &ManagedState, _: &str| Document::read(&path, ClientKind::VsCodeCopilot, 1);
+        let list = inventory(&state, target.id.clone(), resolve(&state, "").unwrap()).unwrap();
+        let plan = review(
+            &state,
+            &list.inventory_id,
+            0,
+            edit(0, "Local rename"),
+            resolve,
+        )
+        .unwrap();
+        apply(&state, &plan, resolve).unwrap();
+        assert_eq!(state.store().unwrap().ownership(), baseline);
+        let dashboard = commands::dashboard_snapshot(&state).unwrap();
+        assert_eq!(
+            dashboard.client_configurations[0].sources[0].sync_state,
+            SyncState::LocallyModified
+        );
+        assert!(preview().operations[0].overwrite_required);
+    });
+}
+
+#[test]
 fn existing_vscode_group_is_edited_without_exposing_or_replacing_secrets() {
     let root = tempfile::tempdir().unwrap();
     let state = isolated(root.path());

@@ -362,6 +362,8 @@ fn apply(
     }
     let resource = ownership::resource_id(&write.resource);
     let binding = &document.entries[plan.provider_index].binding;
+    // A client-side edit preserves the last published baseline. Only a
+    // successful manager publication advances it.
     let mut proofs = store.ownership().to_vec();
     if matches!(plan.change, Change::Delete)
         && binding.is_some()

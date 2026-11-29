@@ -48,6 +48,8 @@ fn connection(model_id: &str) -> Connection {
         models: vec![model(model_id, true)],
         secret_ref: "connection:switch-test".to_string(),
         has_secret: true,
+        secret_revision: 0,
+        header_revision: 0,
         created_at: Utc::now(),
         updated_at: Utc::now(),
     }

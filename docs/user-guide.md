@@ -166,6 +166,8 @@ Every publication uses a native plan valid for 15 minutes and usable once. Chang
 
 Check **Recent configuration actions (最近配置操作)** on Overview, Providers or Apps. The result keeps each app's reason and next step. Open **View history** for earlier publications and revocations.
 
+Earlier releases did not record a comparison baseline. A matching endpoint and model list remain **Configured**. A difference appears on the provider and its affected apps. If a previously published provider is missing from Copilot App, choose **Republish**. With experimental sync enabled, the same preview can protect the App database and its journals before publishing. It shows when this affects read access for new files in that directory.
+
 Overview offers **Add your first provider** for an empty catalog and **Publish to apps** in the header once a provider is available. **View app** focuses the selected app card. Supported configured apps sort first, followed by supported unconfigured apps. JetBrains cards show plugin support individually. Copilot Chat is the VS Code default profile; a built-in Agents profile sharing its catalog uses the same card. Changing the publication selection invalidates an idle preview; language changes preserve the selection. During publication, navigation, refresh and dismissal are blocked. On failure, check publication/recovery and generate a fresh preview.
 
 ### 5. Select and verify the model in each client
@@ -188,7 +190,7 @@ Reopen the relevant IDE, complete official GitHub Copilot sign-in, and select th
 
 **Copilot App: experimental automatic sync**
 
-In **Apps → GitHub Copilot · App**, choose **Enable sync**. App is then preselected in the regular publish dialog. The first publication to App includes a storage note in the common review. Check the changes and choose **Confirm publication**.
+In **Apps → GitHub Copilot · App**, choose **Enable sync**. A writable App is then preselected in the regular publish dialog. The first publication to App includes a storage note in the common review. Check the changes and choose **Confirm publication**.
 
 Quit Copilot App before publishing. After the write, reopen App and choose the model in its picker. Saved changes to published providers sync within the reviewed scope. Changes to the endpoint or credential storage scope require another publication review.
 
@@ -261,7 +263,7 @@ Select the active model in each client's model picker.
 
 For automatic targets, use **Revoke and delete** to remove the provider's managed configuration and review all targets in its preview. To remove a manually entered Copilot App configuration, choose its row under **Apps → Manage configuration → Delete** with experimental sync enabled.
 
-For apps with supported configuration reads, Overview and Apps show the current catalog on refresh; read errors stay distinct from an empty catalog. Copilot App reads the names and model counts of supported BYOK providers while experimental sync is enabled, and otherwise shows manual confirmations. Changes after preview stop publication; external edits after writing stop rollback. Changed App ownership fingerprints require conflict review. Check **Apps → Publication and revocation history** and **About → Local storage and security** first. Do not delete configuration files or backups directly.
+For apps with supported configuration reads, Overview and Apps show the current catalog on refresh. Read errors stay distinct from an empty catalog. Quit a compatible Copilot App to see the names and model counts of its BYOK providers with experimental sync on or off. If other accounts can read the database or its journals, the catalog remains visible and enabled sync shows a write restriction. Changes after preview stop publication. External edits after writing stop rollback. Changed App ownership fingerprints require conflict review. Check **Apps → Publication and revocation history** and **About → Local storage and security** first. Do not delete configuration files or backups directly.
 
 <a id="usage"></a>
 
@@ -297,7 +299,7 @@ Start with the per-target results under **Overview → Latest deployment**, then
 4. For JetBrains, check the plugin is enabled, version 1.13.0 or newer, and uses a supported BYOK file.
 5. Whether you completed official sign-in and explicitly selected the model in the client.
 
-**App configuration status (应用配置状态)** shows the current catalog for apps with supported reads. Copilot App shows owned-provider metadata while experimental sync is enabled, and separate per-provider manual confirmations when it is off.
+**App configuration status (应用配置状态)** shows the current catalog for apps with supported reads. Copilot App configuration status comes from observed providers. The manual setup guide keeps per-provider confirmation records.
 
 ### What if the CLI reports a configuration conflict, or I want to return to the official route?
 

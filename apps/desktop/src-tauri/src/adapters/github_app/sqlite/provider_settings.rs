@@ -1,10 +1,13 @@
 //! Early JSON-format App releases mirror part of settings_json in required columns.
-use super::{rows::ProviderRow, schema::sql_error};
+use super::{
+    rows::ProviderRow,
+    schema::{sql_error, Format},
+};
 use crate::{deployment::ownership, error::AppResult};
 use rusqlite::{params, Connection};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Settings {
     auth_kind: String,
@@ -24,6 +27,51 @@ impl Settings {
         }
         Ok(settings)
     }
+}
+
+/// Build the same structural projection as a publication snapshot. Only header
+/// names and the presence of an Authorization value leave SQLite.
+pub(super) fn catalog_row(db: &Connection, id: &str, format: Format) -> AppResult<ProviderRow> {
+    let mirrors = if format.has_legacy_columns() {
+        "AND base_url=json_extract(settings_json,'$.baseUrl') AND wire_api=json_extract(settings_json,'$.wireApi')
+         AND azure_api_version IS NULL AND auth_kind='none' AND headers_json=json_extract(settings_json,'$.headersJson')"
+    } else {
+        ""
+    };
+    let sql = format!("SELECT name,type,json_extract(settings_json,'$.authKind'),
+        json_extract(settings_json,'$.baseUrl'),json_extract(settings_json,'$.wireApi'),
+        (SELECT CASE WHEN count(*)=count(DISTINCT lower(h.key)) AND count(*) FILTER (WHERE h.type<>'text')=0
+            THEN json_group_object(h.key,CASE WHEN lower(h.key)='authorization' AND length(CAST(h.value AS BLOB))>0 THEN 'present' ELSE '' END) END
+         FROM json_each(json_extract(settings_json,'$.headersJson')) h)
+        FROM model_providers WHERE id=?1 AND length(CAST(name AS BLOB))<=512
+        AND length(CAST(settings_json AS BLOB))<=65536 AND json_valid(settings_json)
+        AND json_extract(settings_json,'$.authKind')='none'
+        AND json_type(settings_json,'$.baseUrl')='text'
+        AND json_extract(settings_json,'$.wireApi') IN ('completions','responses')
+        AND json_type(settings_json,'$.headersJson')='text'
+        AND json_type(json_extract(settings_json,'$.headersJson'))='object' {mirrors}");
+    let (name, kind, settings) = db
+        .query_row(&sql, [id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                Settings {
+                    auth_kind: row.get(2)?,
+                    base_url: row.get(3)?,
+                    wire_api: row.get(4)?,
+                    headers_json: row.get(5)?,
+                },
+            ))
+        })
+        .map_err(sql_error)?;
+    Ok(ProviderRow {
+        id: id.to_owned(),
+        name,
+        kind,
+        settings: serde_json::to_string(&settings).map_err(|_| ownership::conflict())?,
+        created: String::new(),
+        updated: String::new(),
+    })
 }
 
 pub(super) fn check_mirrors(db: &Connection, row: &ProviderRow) -> AppResult<()> {

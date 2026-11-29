@@ -36,7 +36,7 @@ pub struct Approval {
     pub grant_epoch: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
     Disabled,
@@ -49,6 +49,7 @@ pub enum Phase {
     Paused,
     Synchronizing,
     SyncedConfiguration,
+    UnsafePermissions,
     Conflict,
     Failed,
     RecoveryRequired,
@@ -201,6 +202,7 @@ impl Jobs {
                                 AppError::AppRunning | AppError::AppExitUnverified => {
                                     Phase::PendingAppExit
                                 }
+                                AppError::UnsafeAppPermissions => Phase::UnsafePermissions,
                                 _ => Phase::UnsupportedSchema,
                             };
                             status.diagnostic =
@@ -340,61 +342,117 @@ impl Jobs {
         }
         Ok((mode, epoch))
     }
-    pub fn observe(
+    pub(crate) fn observe(
         &self,
-        state: &ManagedState,
+        catalog: &crate::deployment::publication::SyncCatalog<'_>,
         configurations: &mut [crate::deployment::publication::ClientConfiguration],
     ) {
-        use crate::deployment::{
-            ownership,
-            publication::{ConfigurationIssue, ConfigurationState},
+        self.observe_using(catalog, configurations, sqlite::observe_configuration);
+    }
+
+    fn observe_using(
+        &self,
+        catalog: &crate::deployment::publication::SyncCatalog<'_>,
+        configurations: &mut [crate::deployment::publication::ClientConfiguration],
+        read: impl FnOnce(
+            &crate::deployment::publication::SyncCatalog<'_>,
+            Option<&Target>,
+            bool,
+        ) -> AppResult<sqlite::ObservedConfiguration>,
+    ) {
+        use crate::deployment::publication::{
+            ConfigurationIssue, ConfigurationState, ConfiguredSource, SyncState,
         };
-        let Ok(mode) = self.snapshot() else { return };
-        if !mode.enabled && mode.target.is_none() {
-            return;
-        }
         let Some(configuration) = configurations.iter_mut().find(|c| c.target_id == TARGET_ID)
         else {
             return;
         };
-        let observed = (|| {
-            let target = match mode.target {
-                Some(target) => target.refreshed()?,
-                None => sqlite::target::review()?,
-            };
-            let proofs = state.store()?.ownership().to_vec();
-            let mut owned = BTreeMap::new();
-            for proof in proofs
-                .iter()
-                .filter(|proof| proof.target_kind == ClientKind::GithubCopilotApp)
-            {
-                let resource = sqlite::resource(
-                    &target,
-                    &mode.owner_id,
-                    &proof.connection_id,
-                    "0".repeat(64),
-                    false,
-                )?;
-                if proof.resource_id
-                    == ownership::resource_id(&crate::transaction::Resource::AppSqlite(Box::new(
-                        resource.clone(),
-                    )))
-                {
-                    owned.insert(resource.provider_id, proof.connection_id.clone());
+        let mode = self.snapshot().ok();
+        let enabled = mode.as_ref().is_some_and(|mode| mode.enabled);
+        let saved = mode.as_ref().and_then(|mode| mode.target.as_ref());
+        configuration.issue = None;
+        configuration.write_blocker = None;
+        match read(catalog, saved, enabled) {
+            Ok(mut observed) => {
+                let results = self
+                    .status
+                    .lock()
+                    .ok()
+                    .map(|status| status.results.clone())
+                    .unwrap_or_default();
+                for source in &mut observed.sources {
+                    let Some(connection) = source
+                        .connection_id
+                        .as_deref()
+                        .and_then(|id| catalog.connection(id))
+                    else {
+                        continue;
+                    };
+                    if !enabled {
+                        source.app_sync_phase = Some(Phase::Disabled);
+                    } else if !connection.enabled {
+                        source.app_sync_phase = Some(Phase::Paused);
+                    } else if observed.write_blocker.is_some() {
+                        source.app_sync_phase = Some(Phase::UnsafePermissions);
+                    } else if mode
+                        .as_ref()
+                        .is_none_or(|mode| mode.approve(connection, &observed.target).is_err())
+                    {
+                        source.app_sync_phase = Some(Phase::ConsentRequired);
+                    } else if source.sync_state == SyncState::NeedsUpdate
+                        && source.app_sync_phase == Some(Phase::PendingSync)
+                    {
+                        if let Some(result) = results.iter().find(|result| {
+                            result.connection_id == connection.id
+                                && matches!(
+                                    result.phase,
+                                    Phase::Conflict | Phase::Failed | Phase::ReviewRequired
+                                )
+                        }) {
+                            source.app_sync_phase = Some(result.phase);
+                        }
+                    }
                 }
-            }
-            sqlite::import::observed_catalog(&target, &owned)
-        })();
-        match observed {
-            Ok(sources) => {
-                configuration.sources = sources;
+                configuration.sources = observed.sources;
+                configuration.write_blocker = observed.write_blocker;
                 configuration.state = ConfigurationState::Available;
             }
             Err(error) => {
-                configuration.sources.clear();
-                configuration.issue =
-                    matches!(error, AppError::AppRunning | AppError::AppExitUnverified)
-                        .then_some(ConfigurationIssue::ClientRunning);
+                let phase = match error {
+                    AppError::AppRunning | AppError::AppExitUnverified => Phase::PendingAppExit,
+                    AppError::UnsafeAppPermissions => Phase::UnsafePermissions,
+                    AppError::AppScopeChanged => Phase::ConsentRequired,
+                    AppError::AppCompatibility(_) | AppError::Unsupported(_) => {
+                        Phase::UnsupportedSchema
+                    }
+                    _ => Phase::Failed,
+                };
+                configuration.sources = catalog
+                    .proofs
+                    .iter()
+                    .filter(|proof| {
+                        proof.target_kind == ClientKind::GithubCopilotApp
+                            && proof.target_id == TARGET_ID
+                            && proof.owner_id == catalog.owner
+                    })
+                    .filter_map(|proof| {
+                        let connection = catalog.connection(&proof.connection_id)?;
+                        let mut source = ConfiguredSource::unobserved(connection).ok()?;
+                        source.app_sync_phase = Some(if enabled { phase } else { Phase::Disabled });
+                        Some(source)
+                    })
+                    .collect();
+                configuration.issue = match error {
+                    AppError::AppRunning | AppError::AppExitUnverified => {
+                        Some(ConfigurationIssue::ClientRunning)
+                    }
+                    AppError::UnsafeAppPermissions => Some(ConfigurationIssue::UnsafePermissions),
+                    _ => None,
+                };
+                if configuration.issue == Some(ConfigurationIssue::UnsafePermissions) {
+                    configuration.write_blocker =
+                        Some(crate::domain::DeploymentBlocker::UnsafeClientPermissions);
+                }
                 configuration.state = match error {
                     AppError::Unsupported(_) | AppError::AppCompatibility(_) => {
                         ConfigurationState::Unsupported

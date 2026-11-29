@@ -402,6 +402,8 @@ mod tests {
             }],
             secret_ref: "connection:connection-one".to_string(),
             has_secret: false,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

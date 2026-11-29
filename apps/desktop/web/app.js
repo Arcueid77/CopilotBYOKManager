@@ -214,8 +214,8 @@
 
   function createDemoSnapshot() {
     const createdAt = nowIso();
-    return {
-      version: 1,
+    const demo = {
+      version: 2,
       statePath: tr("浏览器试用 — no filesystem access"),
       stateRecovery: null,
       usageDb: {
@@ -239,6 +239,8 @@
           ],
           secretRef: "connection:demo-openrouter",
           hasSecret: true,
+          secretRevision: 1,
+          headerRevision: 0,
           createdAt,
           updatedAt: createdAt,
         },
@@ -254,6 +256,16 @@
           supportsWrite: true,
           status: "available",
           diagnostic: null,
+        },
+        {
+          id: "vscode:insiders:default",
+          kind: "vs-code-copilot",
+          name: "Visual Studio Code Insiders · Default",
+          detail: tr("默认配置的模型目录（模拟）"),
+          path: "~/Library/Application Support/Code - Insiders/User/chatLanguageModels.json",
+          detected: true,
+          supportsWrite: true,
+          status: "available",
         },
         {
           id: "copilot-cli:user-environment",
@@ -281,6 +293,48 @@
       ],
       deployments: [],
       clientConfigurations: [],
+    };
+    const connection = demo.connections[0];
+    const saved = demoProjection(connection);
+    const previous = { ...saved, models: saved.models.slice(0, 1) };
+    demo.clientConfigurations = [[saved, saved], [previous, previous], [{ ...saved, endpoint: "https://custom.example.invalid/v1" }, saved]].map(([demoLive, demoBaseline], index) => ({
+      targetId: demo.clients[index].id, state: "available",
+      sources: [{ connectionId: connection.id, name: demoLive.name, modelCount: demoLive.models.length, demoLive, demoBaseline }],
+    }));
+    return demo;
+  }
+
+  function demoProjection(connection) {
+    return {
+      name: connection.name, endpoint: connection.baseUrl, protocol: connection.protocol,
+      providerKind: connection.providerKind, headerRevision: connection.headerRevision ?? 0,
+      hasSecret: Boolean(connection.hasSecret), secretRevision: connection.secretRevision ?? 0,
+      models: connection.models.filter(model => model.enabled).map(({ modelId, name, capabilities }) => ({ modelId, name, capabilities })),
+    };
+  }
+
+  function demoSyncState(source, connection) {
+    if (!source?.demoBaseline || !connection) return source?.syncState ?? "unknown";
+    if (JSON.stringify(source.demoLive) === JSON.stringify(demoProjection(connection))) return "current";
+    return JSON.stringify(source.demoLive) === JSON.stringify(source.demoBaseline) ? "needsUpdate" : "locallyModified";
+  }
+
+  function demoDiff(source, connection) {
+    const before = source?.demoLive;
+    const after = demoProjection(connection);
+    const previousModels = new Map((before?.models ?? []).map(model => [model.modelId, model]));
+    const nextModels = new Map(after.models.map(model => [model.modelId, model]));
+    return {
+      providerAdded: !before && nextModels.size > 0,
+      providerRemoved: Boolean(before && !nextModels.size),
+      endpointChanged: Boolean(before && before.endpoint !== after.endpoint),
+      protocolChanged: Boolean(before && before.protocol !== after.protocol),
+      nameChanged: Boolean(before && before.name !== after.name),
+      settingsChanged: Boolean(before && (before.headerRevision !== after.headerRevision || before.providerKind !== after.providerKind)),
+      credentialChanged: Boolean(before?.hasSecret) !== after.hasSecret || Boolean(before && before.secretRevision !== after.secretRevision),
+      modelsAdded: [...nextModels.keys()].filter(id => !previousModels.has(id)).length,
+      modelsRemoved: [...previousModels.keys()].filter(id => !nextModels.has(id)).length,
+      modelsChanged: [...nextModels].filter(([id, model]) => previousModels.has(id) && JSON.stringify(model) !== JSON.stringify(previousModels.get(id))).length,
     };
   }
 
@@ -316,7 +370,17 @@
             demoState.clientConfigurations.push({ targetId: client.id, state: client.detected && client.supportsWrite ? "available" : "unsupported", sources: [] });
           }
         }
-        return structuredClone(demoState);
+        return structuredClone({ ...demoState, clientConfigurations: demoState.clientConfigurations.map(configuration => ({
+          ...configuration, sources: configuration.sources.map(source => {
+            const { demoLive, demoBaseline, ...publicSource } = source;
+            const connection = demoState.connections.find(connection => connection.id === source.connectionId);
+            if (connection && demoLive && !demoBaseline) {
+              const structure = ({ secretRevision, headerRevision, ...fields }) => JSON.stringify(fields);
+              publicSource.legacyComparison = structure(demoLive) === structure(demoProjection(connection)) ? "matchesSaved" : "differsFromSaved";
+            }
+            return { ...publicSource, syncState: demoSyncState(source, connection) };
+          }),
+        })) });
       case "get_install_runs":
         return [];
       case "get_manual_provider_status":
@@ -351,6 +415,8 @@
           hasSecret: input.clearSecret
             ? false
             : Boolean(input.apiKey?.trim()) || Boolean(existing?.hasSecret),
+          secretRevision: (existing?.secretRevision ?? 0) + Number(Boolean(input.apiKey?.trim() || (input.clearSecret && existing?.hasSecret))),
+          headerRevision: (existing?.headerRevision ?? 0) + Number(Boolean(existing && JSON.stringify(existing.headers) !== JSON.stringify(input.headers))),
           createdAt: existing?.createdAt ?? timestamp,
           updatedAt: timestamp,
         };
@@ -388,15 +454,16 @@
         );
         if (!connection) throw new Error(tr("连接不存在"));
         if (connection.enabled === false) throw new Error(tr("请先启用连接再发布"));
-        const targets = args.targetIds.map((id) =>
+        const excluded = args.excludedTargetIds ?? [];
+        const targets = [...new Set([...args.targetIds, ...excluded])].map((id) =>
           demoState.clients.find((item) => item.id === id),
         );
-        if (!targets.length || targets.some((target) => !target)) throw new Error(tr("发布目标不存在"));
+        if (!args.targetIds.length || targets.some((target) => !target) || args.targetIds.some(id => excluded.includes(id))) throw new Error(tr("发布目标不存在"));
         for (const [id, stored] of demoPlans) {
           if (Date.now() >= stored.expiresAt) demoPlans.delete(id);
         }
         if (demoPlans.size >= 32) throw new Error(tr("待处理预览过多，请关闭旧预览"));
-        const plan = createMockPlan(connection, targets);
+        const plan = createMockPlan(connection, targets, excluded);
         demoPlans.set(plan.id, {
           plan: structuredClone(plan),
           connectionRevision: JSON.stringify(connection),
@@ -415,6 +482,9 @@
           throw new Error(tr("预览已过期或已使用，请重新预览"));
         }
         const { plan } = stored;
+        if (plan.operations.some(operation => operation.overwriteRequired) && args.overwriteLocallyModified !== true) {
+          throw new Error(tr("我确认用保存的供应商配置覆盖这些本地修改。"));
+        }
         const connection = demoState.connections.find(
           (item) => item.id === plan.connectionId,
         );
@@ -431,6 +501,7 @@
           connectionId: connection.id,
           targetId: operation.targetId,
           targetKind: operation.targetKind,
+          blocker: operation.blocker,
           status: operation.supported ? "applied" : "skipped",
           detail: operation.supported
             ? tr("浏览器试用仅模拟此次发布，未写入客户端配置")
@@ -445,7 +516,10 @@
           if (!current) { current = { targetId: record.targetId, state: "available", sources: [] }; demoState.clientConfigurations.push(current); }
           current.sources = current.sources.filter(source => source.connectionId !== connection.id);
           const count = connection.models.filter(model => model.enabled).length;
-          if (count) current.sources.push({ connectionId: connection.id, name: connection.name, modelCount: count });
+          if (count) {
+            const demoLive = demoProjection(connection);
+            current.sources.push({ connectionId: connection.id, name: connection.name, modelCount: count, demoLive, demoBaseline: demoLive });
+          }
         }
         saveDemoState();
         return { planId: plan.id, records };
@@ -455,19 +529,22 @@
     }
   }
 
-  function createMockPlan(connection, targets) {
+  function createMockPlan(connection, targets, excluded) {
     return {
       id: crypto.randomUUID(),
       connectionId: connection.id,
       connectionName: connection.name,
       targetIds: targets.map((target) => target.id),
       createdAt: nowIso(),
-      operations: targets.map((target) => ({
+      operations: targets.map(target => {
+        const source = clients.syncSource(target, demoState, connection.id);
+        const supported = target.detected && target.supportsWrite && !excluded.includes(target.id);
+        return {
         id: crypto.randomUUID(),
         targetId: target.id,
         targetKind: target.kind,
         title: tr("发布 {0} 到 {1}", connection.name, target.name),
-        description: target.supportsWrite
+        description: excluded.includes(target.id) ? tr("此次跳过") : target.supportsWrite
           ? tr("模拟更新 {0}", target.path ?? target.name)
           : tr("请在客户端供应商设置中手动配置"),
         changes: [
@@ -477,9 +554,13 @@
             ? tr("模拟创建支持回滚的受管配置")
             : tr("不改写未支持的客户端私有状态"),
         ],
-        supported: target.detected && target.supportsWrite,
+        supported,
+        blocker: excluded.includes(target.id) ? "notSelected" : undefined,
+        diff: supported ? demoDiff(source, connection) : undefined,
+        overwriteRequired: supported && demoSyncState(source, connection) === "locallyModified",
         requiresRestart: target.kind === "copilot-cli",
-      })),
+        };
+      }),
     };
   }
 
@@ -880,8 +961,9 @@
             const saved = await invoke("upsert_connection", { input });
             providerView.selectedId = saved.id; providerView.query = "";
             if (form.isConnected) closeModal();
-            showToast(tr("连接已保存，尚未发布到客户端。"));
             await refresh();
+            const affected = snapshot ? clients.affectedTargets(saved.id, snapshot) : [];
+            showToast(affected.length ? tr("供应商已保存。{0} 个应用实例待复核。", affected.length) : tr("供应商已保存。"));
           } catch (error) {
             if (form.isConnected) dialogs.setBusy(false);
             const field = ["name", "baseUrl", "models", "headers", "preferredModel"].includes(error?.field) ? form.elements.namedItem(error.field) : null;
@@ -1024,7 +1106,7 @@
     });
   }
 
-  function openDeployment(connection, selectedIds = null, autoPublish = false) {
+  function openDeployment(connection, selectedIds = null, autoPublish = false, mode = "publish") {
     if (deploymentCleanup?.busy || dialogs.busy) return;
     if (snapshot.stateRecovery || snapshot.deploymentRecovery) {
       showToast(tr("只读恢复期间不能发布。"), "error");
@@ -1035,15 +1117,18 @@
     connection ??= providers.find(c => c.id === providerView.selectedId) ?? providers[0];
     if (!connection) { openConnectionForm(); return; }
     const initialId = connection.id;
-    openModal({ title: tr("发布配置"), body: `<div class="form-field publication-provider"><label for="publication-provider">${tr("供应商")}</label><select id="publication-provider" data-publication-provider>${providers.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === initialId ? "selected" : ""}>${escapeHtml(c.name)} · ${tr("{0} 个模型", c.models.filter(m => m.enabled).length)}</option>`).join("")}</select></div><div data-deployment-host></div>`, onOpen(root) {
+    openModal({ title: mode === "publish" ? tr("发布配置") : tr("复核并更新"), body: `${mode === "publish" ? `<div class="form-field publication-provider"><label for="publication-provider">${tr("供应商")}</label><select id="publication-provider" data-publication-provider>${providers.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === initialId ? "selected" : ""}>${escapeHtml(c.name)} · ${tr("{0} 个模型", c.models.filter(m => m.enabled).length)}</option>`).join("")}</select></div>` : ""}<div data-deployment-host></div>`, onOpen(root) {
       publicationDialog = true;
       const picker = root.querySelector("[data-publication-provider]"), host = root.querySelector("[data-deployment-host]");
       function mountProvider(provider, targetIds = selectedIds, publishImmediately = false) {
         closeDeployment();
+        const targets = mode === "retry" ? snapshot.clients.filter(client => targetIds.includes(client.id)) : workspace.groups(snapshot).flatMap(group => group.members);
         deploymentCleanup = window.CopilotBYOKManagerInlineDeployment.mount({
           container: host, connection: provider,
-          targets: workspace.groups(snapshot).flatMap(group => group.members.map(client => clients.publicationTarget(client, snapshot, data))),
-          selectedIds: targetIds, invoke, native: isDesktop, autoPublish: publishImmediately,
+          targets: targets.map(client => ({
+            ...clients.publicationTarget(client, snapshot, data), syncSource: clients.syncSource(client, snapshot, provider.id),
+          })),
+          selectedIds: targetIds, invoke, native: isDesktop, autoPublish: publishImmediately, mode,
           onClose: () => closeModal(), onError: () => {}, onBusyChange: setDeploymentBusy,
           async onApplied(result) {
             const applied = result.records.filter(item => item.status === "applied");
@@ -1058,7 +1143,7 @@
         });
       }
       modalCleanup = () => { closeDeployment(); publicationDialog = false; };
-      picker.addEventListener("change", () => {
+      picker?.addEventListener("change", () => {
         const selected = providers.find(c => c.id === picker.value);
         if (selected && !deploymentCleanup?.busy) {
           const targetIds = Array.from(host.querySelectorAll('[name="deployment-target"]:checked'), input => input.value);
@@ -1270,7 +1355,12 @@
       case "publish-config": openDeployment(); break;
       case "publish-family": {
         const group = workspace.groups(snapshot).find(group => group.id === action.dataset.id);
-        if (group) openDeployment(null, group.members.map(client => client.id));
+        if (group) {
+          const missing = group.members.flatMap(client => clients.configurationState(client, snapshot, data).state === "recordOnly"
+            ? clients.configuration(client, snapshot).sources.filter(source => source.notObserved).map(source => source.connectionId) : []);
+          const previous = snapshot.connections.find(provider => provider.enabled !== false && missing.includes(provider.id));
+          openDeployment(previous, group.members.map(client => client.id));
+        }
         break;
       }
       case "toggle-app-group": {
@@ -1348,18 +1438,20 @@
           const sources = names.sources(client, snapshot);
           const owned = new Set(data.appSync?.ownedConnectionIds ?? []);
           const selected = new Set(data.appSync?.selectedConnectionIds ?? []);
-          const canSync = names.publicationTarget(client, snapshot, data).supportsWrite;
-          const catalogAvailable = names.configuration(client, snapshot)?.state === "available";
+          const catalog = names.configuration(client, snapshot);
+          const canChangeRows = !catalog?.writeBlocker && catalog?.issue !== "unsafePermissions";
+          const canSync = canChangeRows && names.publicationTarget(client, snapshot, data).supportsWrite;
+          const catalogAvailable = catalog?.state === "available";
           const entries = sources.map(source => {
             const id = source.connectionId;
             const bound = id != null && (owned.has(id) || snapshot.connections.some(connection => connection.id === id));
             const manualDeletionId = !bound && data.appSync?.enabled && canSync ? source.manualDeletionId : null;
-            return { id, name: names.sourceName(source, snapshot), modelCount: source.modelCount, editable: bound && canSync && selected.has(id), deletable: bound || Boolean(manualDeletionId), manualDeletionId };
+            return { id, name: names.sourceName(source, snapshot), modelCount: source.modelCount, editable: bound && canSync && selected.has(id), deletable: (bound && canChangeRows) || Boolean(manualDeletionId), manualDeletionId };
           });
           for (const id of owned) {
             const connection = snapshot.connections.find(item => item.id === id);
             if (connection && !entries.some(entry => entry.id === id)) {
-              entries.push({ id, name: connection.name, syncRecordOnly: catalogAvailable, editable: !catalogAvailable && canSync && selected.has(id), deletable: true });
+              entries.push({ id, name: connection.name, syncRecordOnly: catalogAvailable, editable: !catalogAvailable && canSync && selected.has(id), deletable: canChangeRows });
             }
           }
           providerManagement.openApp(names.name(client), entries);
@@ -1378,6 +1470,22 @@
       case "deploy-connection":
         if (connection) openDeployment(connection);
         break;
+      case "review-provider-updates":
+        if (connection) openDeployment(connection, null, false, "update");
+        break;
+      case "retry-publication": {
+        if (!connection || dialogs.active) break;
+        const currentRetryIds = () => window.CopilotBYOKManagerManager.retryTargets(snapshot, action.dataset.planId, connection.id)
+          .filter(id => !action.dataset.clientId || action.dataset.clientId === id);
+        if (currentRetryIds().length) void refresh().then(() => {
+          const ids = currentRetryIds();
+          const saved = snapshot.connections.find(item => item.id === connection.id);
+          if (dialogs.active || !saved) return;
+          if (snapshot.clients.some(client => client.detected && ids.includes(client.id))) openDeployment(saved, ids, false, "retry");
+          else showToast(tr("尚未检测到要重试的目标。"), "warning");
+        });
+        break;
+      }
       case "toggle-connection":
         if (connection) void toggleConnection(connection, action);
         break;
@@ -1497,10 +1605,10 @@
   });
   document.addEventListener("copilot-byok-manager:refresh-setup", () => refresh());
   if (isDesktop && window.__TAURI__?.event?.listen) void window.__TAURI__.event.listen("copilot-byok-manager:app-sync-status", event => {
-    const previous = JSON.stringify(data.appSync?.results);
+    const previous = JSON.stringify([data.appSync?.phase, data.appSync?.results]);
     sectionLoader.invalidate("appSync"); data.appSync = event.payload; delete data.errors.appSync;
     updateAppSyncSettings();
-    if (previous !== JSON.stringify(event.payload.results) && !dialogs.active && !content.querySelector("#inline-deployment")) void refresh();
+    if (previous !== JSON.stringify([event.payload.phase, event.payload.results]) && !dialogs.active) void refresh();
   }).catch(() => {});
   void syncTrayLocale();
   refresh();

@@ -404,12 +404,29 @@ fn approval_can_fill_an_existing_key_and_binds_the_exact_source_credential() {
         assert!(crate::secrets::get(&reference).unwrap().is_none());
         fs::write(&path, before).unwrap();
 
+        let backup = root.path().join("state.json.last-good");
+        fs::remove_file(&backup).unwrap();
+        fs::create_dir(&backup).unwrap();
+        assert!(finish(&review(), true).is_err());
+        assert!(crate::secrets::get(&reference).unwrap().is_none());
+        assert_eq!(
+            state
+                .store()
+                .unwrap()
+                .connection(&id)
+                .unwrap()
+                .secret_revision,
+            0
+        );
+        fs::remove_dir(backup).unwrap();
+
         let completed = finish(&review(), true).unwrap();
         assert_eq!(completed.keys_imported, 1);
-        assert_eq!(completed.connection_ids, [id.clone()]);
+        assert_eq!(completed.connection_ids, std::slice::from_ref(&id));
         let store = state.store().unwrap();
         let saved = store.connection(&id).unwrap();
         assert!(saved.has_secret);
+        assert_eq!(saved.secret_revision, 1);
         assert_eq!(saved.models.len(), 1);
         assert_eq!(
             crate::secrets::get(&reference).unwrap().as_deref(),

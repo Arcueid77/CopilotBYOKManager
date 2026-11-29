@@ -53,6 +53,7 @@
     if (configured) return result("partial");
     if (states.every(value => value.state === "missing")) return result("missing");
     if (states.some(value => value.state === "manual")) return result("manual");
+    if (states.some(value => value.state === "recordOnly")) return result("recordOnly");
     if (states.some(value => value.state === "empty")) return result("empty");
     if (states.some(value => value.state === "disabled")) return result("disabled");
     return result("unsupported");
@@ -63,7 +64,8 @@
   function summary(group, snapshot, data) {
     if (group.members.length === 1) return `<div class="current-source">${manager.currentSources(group.members[0], snapshot, data, true)}</div>`;
     const count = group.members.filter(client => clients.configurationState(client, snapshot, data).state === "configured").length;
-    return `<div class="current-source">${count ? `<strong>${tr("{0} 个实例已配置", count)}</strong>` : ""}</div>`;
+    const affected = group.members.filter(client => clients.configuration(client, snapshot)?.sources?.some(clients.needsReview)).length;
+    return `<div class="current-source">${count ? `<strong>${tr("{0} 个实例已配置", count)}</strong>` : ""}${affected ? `<small class="status-pill warning">${tr("{0} 个实例待复核", affected)}</small>` : ""}</div>`;
   }
   function pill(group, snapshot, data) { const value = groupState(group, snapshot, data); return `<span class="status-pill ${escape(value.state)}">${escape(value.label)}</span>`; }
   function mainAction(group, snapshot, data, native) {
@@ -71,7 +73,7 @@
     if (group.members.some(client => client.detected && clients.publicationTarget(client, snapshot, data).supportsWrite)) {
       const hasEnabled = snapshot.connections.some(connection => connection.enabled !== false);
       if (!hasEnabled && snapshot.connections.length) return `<button class="button small" data-action="route" data-route="connections">${tr("管理供应商")}</button>`;
-      const label = hasEnabled ? tr("发布配置") : tr("添加供应商");
+      const label = !hasEnabled ? tr("添加供应商") : groupState(group, snapshot, data).state === "recordOnly" ? tr("重新发布") : tr("发布配置");
       return `<button class="button small" data-action="publish-family" data-id="${escape(group.id)}" ${disabled}>${label}</button>`;
     }
     if (group.id === "copilot-app" && group.members.some(client => client.detected)) {
@@ -86,7 +88,7 @@
     return `${identity(group)}${summary(group, snapshot, data)}${pill(group, snapshot, data)}${mainAction(group, snapshot, data, native)}<button class="icon-button app-expand" data-action="toggle-app-group" data-id="${escape(group.id)}" aria-expanded="${open}" aria-controls="instances-${escape(group.id)}" aria-label="${tr("查看 {0} 的实例", escape(group.name))}">${icon("arrow")}</button>`;
   }
   function appRows(snapshot, data, native, expanded, renderInstance) {
-    return `<div class="surface apps-list">${groups(snapshot).map(group => {
+    return `${updateSummary(snapshot)}<div class="surface apps-list">${groups(snapshot).map(group => {
       const open = expanded.has(group.id);
       return `<article class="app-config-row ${open ? "expanded" : ""}" data-app-group="${escape(group.id)}"><div class="app-config-main">${groupHeader(group, snapshot, data, native, open)}</div><div class="app-group-instances" id="instances-${escape(group.id)}" ${open ? "" : "hidden"}>${group.members.map(renderInstance).join("")}</div></article>`;
     }).join("")}</div>`;
@@ -94,8 +96,10 @@
   function displayedSources(group, snapshot, data) {
     const unique = new Map();
     for (const client of group.members) {
-      for (const source of clients.configurationState(client, snapshot, data).sources) {
-        const key = JSON.stringify([source.connectionId, source.name, source.modelCount, source.manual, source.state]);
+      const current = clients.configurationState(client, snapshot, data);
+      const unobserved = (clients.configuration(client, snapshot)?.sources ?? []).filter(source => source.notObserved);
+      for (const source of [...current.sources, ...unobserved]) {
+        const key = JSON.stringify([source.connectionId, source.name, source.modelCount, source.manual, source.state, Boolean(source.notObserved), clients.syncLabel(source)]);
         if (!unique.has(key)) unique.set(key, source);
       }
     }
@@ -140,6 +144,7 @@
         ${guide && !providerAction ? `<button class="button ghost small" data-action="client-guide" data-id="${id}">${tr("配置指引")}</button>` : ""}
         ${install && native ? `<button class="button small" data-action="show-installation">${tr("安装与更新")}</button>` : ""}
         <details class="app-details"><summary>${tr("应用信息")}</summary>
+          ${state.sources.length && state.sources.every(source => source.legacyComparison === "matchesSaved") ? `<p class="manager-meta">${tr("端点和模型与已保存的设置一致。下次发布会建立密钥版本基准。")}</p>` : ""}
           ${client.detail ? `<p class="manager-meta">${escape(client.detail)}</p>` : ""}
           ${client.diagnostic && client.diagnostic !== client.detail ? `<p class="manager-meta">${escape(client.diagnostic)}</p>` : ""}
           ${client.path ? `<div class="path-line" title="${escape(client.path)}">${escape(client.path)}</div>` : ""}
@@ -152,19 +157,27 @@
     return heading + groups(snapshot).map(group => {
       const sources = displayedSources(group, snapshot, data);
       const providers = sources.slice(0,3).map(source => {
-        const detail = source.manual ? tr("手动确认") : Number.isInteger(source.modelCount) ? tr("{0} 个模型", source.modelCount) : tr("模型数量未知");
-        return `<div class="roster-provider"><strong>${escape(clients.sourceName(source, snapshot))}</strong><small>${detail}</small></div>`;
+        if (source.notObserved && groupState(group, snapshot, data).state === "recordOnly") return `<div class="roster-provider"><strong>${tr("上次发布：{0}", escape(clients.sourceName(source, snapshot)))}</strong>${source.appSyncPhase === "reviewRequired" ? "" : manager.syncBadge(source)}</div>`;
+        const detail = source.notObserved ? tr("仅有管理器的同步记录") : source.manual ? tr("手动确认") : Number.isInteger(source.modelCount) ? tr("{0} 个模型", source.modelCount) : tr("模型数量未知");
+        return `<div class="roster-provider"><strong>${escape(clients.sourceName(source, snapshot))}</strong>${detail ? `<small>${detail}</small>` : ""}${manager.syncBadge(source)}</div>`;
       }).join("");
       const extra = sources.length > 3 ? `<small class="manager-extra-summary">${tr("另有 {0} 个来源", sources.length - 3)}</small>` : "";
+      const note = group.id === "copilot-app" ? manager.permissionNote(group.members[0], snapshot, data, sources.slice(0, 3)) : "";
+      const readState = group.id === "copilot-app" && !providers ? clients.configurationState(group.members[0], snapshot, data) : null;
+      const empty = readState?.state === "unavailable" ? `<small>${escape(readState.detail)}</small>` : '<span class="roster-dash">—</span>';
       const extract = native && group.members.some(client => client.detected) ? `<button class="button ghost small" data-action="import-family" data-id="${escape(group.id)}" ${canExtract(snapshot, data, native, group.members) ? "" : "hidden disabled"}>${tr("提取")}</button>` : "";
       return `<div class="status-row" data-roster-app="${escape(group.id)}" data-action="open-app-group" data-id="${escape(group.id)}">${identity(group)}
-        <div class="current-source roster-providers">${providers || '<span class="roster-dash">—</span>'}${extra}</div>
+        <div class="current-source roster-providers">${providers || empty}${extra}${note}</div>
         ${pill(group,snapshot,data)}<div class="roster-actions">${extract}
         <button class="row-chevron" data-action="open-app-group" data-id="${escape(group.id)}" aria-label="${tr("查看 {0} 的实例",escape(group.name))}">${icon("arrow")}</button></div></div>`;
     }).join("");
   }
   function monogram(name) { return escape([...String(name)].slice(0, 2).join("").toLocaleUpperCase(i18n.locale())); }
   function usedClients(provider, snapshot, data) { return clients.ordered(snapshot).filter(client => clients.configurationState(client, snapshot, data).sources.some(source => source.connectionId === provider.id)); }
+  function updateSummary(snapshot) {
+    const updates = manager.pendingUpdates(snapshot);
+    return updates.length ? `<section class="surface workspace-pending">${updates.map(({ connection, targets }) => `<p><span>${tr("{0} · {1} 个实例待复核", escape(connection.name), targets.length)}</span><button class="text-button" data-action="review-provider-updates" data-id="${escape(connection.id)}">${tr("复核并更新")}</button></p>`).join("")}</section>` : "";
+  }
   function overviewStart(snapshot, data, native) {
     const found = groups(snapshot).filter(group => canExtract(snapshot, data, native, group.members)).length;
     const extract = canExtract(snapshot, data, native);
@@ -179,6 +192,7 @@
     return `${!native ? `<div class="preview-banner">${tr("浏览器试用 · 示例数据 · 不修改电脑")}</div>` : ""}
       ${!blocked(snapshot) && !snapshot.connections.length ? overviewStart(snapshot, data, native) : `<section class="surface readiness"><span class="readiness-icon">${icon(unknown ? "about" : configured ? "check" : "provider")}</span><div class="readiness-copy"><h2>${unknown ? tr("应用配置状态待核对") : tr("{0} 个应用实例已配置", configured)}</h2><p>${tr("一次配置供应商，在你的 Copilot 应用中使用。")}</p></div><button class="text-button" data-action="publish-config" ${blocked(snapshot) ? "disabled" : ""}>${tr("发布配置")}</button></section>`}
       ${pending.length ? `<section class="surface workspace-pending">${pending.map(row => `<p><span>${escape(row.text)}</span><button class="text-button" data-action="${row.action}" ${row.route ? `data-route="${row.route}"` : ""} ${row.disabled ? "disabled" : ""}>${escape(row.label)}</button></p>`).join("")}</section>` : ""}
+      ${updateSummary(snapshot)}
       <section class="section"><div class="section-heading"><h2>${tr("应用配置状态")}</h2><button class="text-button" data-action="route" data-route="clients">${tr("管理应用")}</button></div><div class="surface app-status-list" data-home-sources>${overviewRows(snapshot, data, native)}</div></section>
       <div class="overview-bottom"><section class="section"><div class="section-heading"><h2>${tr("管理器中的供应商")}</h2><button class="text-button" data-action="route" data-route="connections">${tr("管理供应商")}</button></div><div class="surface provider-summary-list">${snapshot.connections.slice(0, 5).map(provider => `<button class="provider-summary-row" data-action="open-provider" data-id="${escape(provider.id)}"><span class="provider-monogram">${monogram(provider.name)}</span><div><strong>${escape(provider.name)}</strong><span>${tr("{0} 个模型", provider.models.filter(model => model.enabled).length)}${provider.enabled === false ? ` · ${tr("已暂停")}` : ""}</span></div><span class="meta">${tr("{0} 个应用", usedClients(provider, snapshot, data).length)}</span><span class="row-chevron">${icon("arrow")}</span></button>`).join("") || `<p class="editor-empty">${tr("管理器尚未保存供应商")}</p>`}</div></section><section class="section"><div class="section-heading"><h2 id="publication-result-title">${tr("最近配置操作")}</h2><button class="text-button" data-action="view-publication-history">${tr("查看记录")}</button></div><div class="surface latest-result">${manager.lastResult(snapshot, native, false)}</div></section></div>`;
   }
@@ -188,14 +202,16 @@
   }
   function providerDetail(provider, snapshot, data, native) {
     if (!provider) return `<div class="empty-search">${tr("选择或添加一个供应商。")}</div>`;
-    const models = provider.models.filter(model => model.enabled), used = usedClients(provider, snapshot, data), id = escape(provider.id);
+    const models = provider.models.filter(model => model.enabled), id = escape(provider.id);
+    const affected = clients.affectedTargets(provider.id, snapshot);
+    const used = [...new Set([...usedClients(provider, snapshot, data), ...clients.ordered(snapshot).filter(client => clients.syncSource(client, snapshot, provider.id)?.notObserved)])];
     const disabled = blocked(snapshot) ? "disabled" : "";
     const credential = snapshot.credentialStatuses?.[provider.id]?.state;
     const keyStatus = credential === "unavailable" ? tr("密钥存储不可用") : provider.hasSecret ? tr("密钥已保存") : tr("未保存密钥");
     return `<section class="provider-detail manager-connection" data-connection-id="${id}"><div class="provider-detail-header"><span class="provider-monogram">${monogram(provider.name)}</span><div class="provider-title"><h2>${escape(provider.name)}</h2><p>${escape(provider.protocol)} · ${keyStatus}</p></div><div class="provider-detail-actions"><button class="button primary small" data-action="deploy-connection" data-id="${id}" ${disabled || provider.enabled === false ? "disabled" : ""}>${icon("upload")}${tr("发布")}</button><button class="button small" data-action="edit-connection" data-id="${id}" ${disabled}>${icon("edit")}${tr("编辑")}</button><details class="provider-more"><summary class="icon-button bordered" aria-label="${tr("更多供应商操作")}">${icon("more")}</summary><div class="action-menu"><button data-action="test-connection" data-id="${id}" ${disabled || !native ? "disabled" : ""}>${tr("测试模型目录")}</button><button class="danger-text" data-action="delete-connection" data-id="${id}" ${disabled}>${tr("移除供应商")}</button></div></details></div></div>
       <section class="detail-section"><div class="detail-section-header"><h3>${tr("端点地址")}</h3></div><div class="endpoint-value mono">${escape(provider.baseUrl)}</div><p class="key-status">${icon("key")}${keyStatus} · ${tr("系统凭据库")}</p><p class="manager-probe" data-probe-id="${id}" role="status"></p></section>
       <section class="detail-section"><div class="detail-section-header"><h3>${tr("模型")} <span class="muted">${models.length}</span></h3><button class="text-button" data-action="edit-connection" data-id="${id}" ${disabled}>${tr("编辑模型")}</button></div><div class="model-list">${models.map((model, index) => `<div class="model-row">${icon("star", index ? "" : "preferred")}<div><strong>${escape(model.name)}</strong><span class="mono">${escape(model.modelId)}</span></div>${!index ? `<span class="model-tag">${tr("首选模型")}</span>` : ""}</div>`).join("") || `<p class="editor-empty">${tr("没有启用的模型")}</p>`}</div></section>
-      <section class="detail-section"><div class="detail-section-header"><h3>${tr("已发布到")}</h3></div><div class="used-apps">${used.map(client => `<span class="used-app">${escape(clients.name(client))}</span>`).join("") || `<span class="meta">${tr("尚未发布到应用")}</span>`}</div></section>
+      <section class="detail-section"><div class="detail-section-header"><h3>${tr("已发布到")}</h3>${affected.length && provider.enabled !== false ? `<button class="text-button" data-action="review-provider-updates" data-id="${id}" ${disabled}>${tr("复核并更新")}</button>` : ""}</div><div class="used-apps">${used.map(client => `<span class="used-app">${escape(clients.name(client))}${manager.syncBadge(clients.syncSource(client, snapshot, provider.id))}</span>`).join("") || `<span class="meta">${tr("尚未发布到应用")}</span>`}</div></section>
       <div class="eligibility"><div><strong>${tr("允许发布")}</strong><p>${tr("暂停后保留客户端现有配置。")}</p></div><button class="switch manager-switch" role="switch" aria-checked="${provider.enabled !== false}" aria-label="${tr("允许发布 {0}", escape(provider.name))}" data-action="toggle-connection" data-id="${id}" ${disabled}><span></span></button></div></section>`;
   }
   function providers(snapshot, data, native, state) {

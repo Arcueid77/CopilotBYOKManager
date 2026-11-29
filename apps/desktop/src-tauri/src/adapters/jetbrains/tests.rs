@@ -426,7 +426,8 @@ fn forged_writable_flag_cannot_bypass_the_plugin_version_floor() {
                 Some("secret"),
                 &mut plan,
                 &[target],
-                &context
+                &context,
+                false,
             ),
             Err(AppError::Unsupported(_))
         ));
@@ -443,6 +444,9 @@ fn jetbrains_durable_proof_is_accepted_but_client_auth_remains_separate() {
         target_kind: ClientKind::JetBrainsCopilot,
         resource_id: "a".repeat(64),
         projection_fingerprint: "b".repeat(64),
+        structure_fingerprint: None,
+        secret_revision: None,
+        header_revision: None,
         target_fingerprint: "c".repeat(64),
         deployed_at: chrono::Utc::now(),
     };
@@ -506,6 +510,35 @@ fn shared_byok_is_written_once_with_native_plan_stale_checks_and_private_recover
                     .unwrap();
             tx.apply().unwrap();
             assert!(path.exists());
+            use deployment::publication::{SyncCatalog, SyncState};
+            let compare = |saved: &Connection| {
+                deployment::publication::observe(
+                    &targets,
+                    &SyncCatalog {
+                        connections: std::slice::from_ref(saved),
+                        owner: "owner",
+                        proofs: &stored.ownership_after,
+                        credentials: &Default::default(),
+                    },
+                )
+                .into_iter()
+                .map(|target| target.sources[0].sync_state)
+                .collect::<Vec<_>>()
+            };
+            assert_eq!(compare(&connection), [SyncState::Current; 2]);
+            let mut saved = connection.clone();
+            saved.models[0].capabilities.vision = Some(true);
+            assert_eq!(compare(&saved), [SyncState::NeedsUpdate; 2]);
+            let original = fs::read(&path).unwrap();
+            let mut edited: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            for (name, value) in edited.as_object_mut().unwrap() {
+                if name.ends_with("-provider-config") {
+                    value["groupName"] = serde_json::json!("Local rename");
+                }
+            }
+            fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+            assert_eq!(compare(&saved), [SyncState::LocallyModified; 2]);
+            fs::write(&path, original).unwrap();
             assert!(deployment::validate_plan(&stored, &connection, &targets, &context).is_err());
             let allowed = byok::observed_resources().unwrap();
             let recovery = transaction::recovery_view(&journal, &allowed).unwrap();

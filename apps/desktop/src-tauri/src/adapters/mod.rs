@@ -137,6 +137,7 @@ fn preview_for_purpose(
         app_model_removals: Vec::new(),
         app_scope_confirmation: false,
         app_recreates_provider: false,
+        app_storage_protection: None,
         created_at: Utc::now(),
     })
 }
@@ -187,6 +188,8 @@ mod tests {
             }],
             secret_ref: "connection:one".to_string(),
             has_secret: true,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

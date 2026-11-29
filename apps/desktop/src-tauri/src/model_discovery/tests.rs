@@ -89,6 +89,8 @@ fn credentials_are_bound_to_saved_configuration_and_never_read_when_replaced() {
         }],
         secret_ref: "connection:fixture".into(),
         has_secret: true,
+        secret_revision: 0,
+        header_revision: 0,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     };
@@ -375,6 +377,8 @@ fn saved_key_read_excludes_cross_process_updates_and_rechecks_disk_state() {
         }],
         secret_ref: "connection:fixture".into(),
         has_secret: true,
+        secret_revision: 0,
+        header_revision: 0,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     });

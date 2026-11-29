@@ -153,67 +153,75 @@ fn command_error(error: AppError) -> String {
 #[tauri::command]
 pub async fn get_dashboard(state: State<'_, ManagedState>) -> Result<DashboardSnapshot, String> {
     let state = state.inner().clone();
-    native_job(move || {
-        let (state_path, mut connections, deployments, state_recovery, owner_id) = {
-            let store = state.store().map_err(command_error)?;
+    native_job(move || dashboard_snapshot(&state).map_err(command_error)).await
+}
+
+pub(crate) fn dashboard_snapshot(state: &ManagedState) -> AppResult<DashboardSnapshot> {
+    let (state_path, mut connections, deployments, state_recovery, owner_id, ownership) = {
+        let store = state.store()?;
+        (
+            store.path().to_string_lossy().to_string(),
+            store.connections().to_vec(),
+            store.deployments().to_vec(),
+            store.recovery().map(str::to_string),
+            store.installation_owner_id().to_string(),
+            store.ownership().to_vec(),
+        )
+    };
+    let credential_statuses = connections
+        .iter()
+        .map(|connection| {
             (
-                store.path().to_string_lossy().to_string(),
-                store.connections().to_vec(),
-                store.deployments().to_vec(),
-                store.recovery().map(str::to_string),
-                store.installation_owner_id().to_string(),
+                connection.id.clone(),
+                if state_recovery.is_some() {
+                    crate::domain::CredentialObservation {
+                        state: crate::domain::CredentialState::Unavailable,
+                    }
+                } else {
+                    crate::secrets::observe(&connection.id)
+                },
             )
-        };
-        let credential_statuses = connections
-            .iter()
-            .map(|connection| {
-                (
-                    connection.id.clone(),
-                    if state_recovery.is_some() {
-                        crate::domain::CredentialObservation {
-                            state: crate::domain::CredentialState::Unavailable,
-                        }
-                    } else {
-                        crate::secrets::observe(&connection.id)
-                    },
-                )
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        for connection in &mut connections {
-            match credential_statuses[&connection.id].state {
-                crate::domain::CredentialState::Stored => connection.has_secret = true,
-                crate::domain::CredentialState::Missing => connection.has_secret = false,
-                crate::domain::CredentialState::Unavailable => {}
-            }
-        }
-        let deployment_recovery = deployment::recovery_required(std::path::Path::new(&state_path))
-            .then(|| {
-                "An interrupted deployment requires recovery review; managed writes are disabled"
-                    .to_string()
-            });
-        let mut clients = crate::app_sync::targets(&state);
-        crate::app_sync::qualify_json_targets(&state, &mut clients, &[]);
-        let mut client_configurations =
-            deployment::publication::observe(&clients, &connections, &owner_id);
-        if clients.iter().any(|target| {
-            target.kind == crate::domain::ClientKind::GithubCopilotApp && target.detected
-        }) {
-            state.app_sync.observe(&state, &mut client_configurations);
-        }
-        Ok(DashboardSnapshot {
-            client_configurations,
-            credential_statuses,
-            deployment_recovery,
-            version: STATE_VERSION,
-            state_path,
-            connections,
-            clients,
-            deployments,
-            state_recovery: state_recovery.map(|reason| redact::redact_text(&reason)),
-            usage_db: state.usage_db_status().map_err(command_error)?,
         })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for connection in &mut connections {
+        match credential_statuses[&connection.id].state {
+            crate::domain::CredentialState::Stored => connection.has_secret = true,
+            crate::domain::CredentialState::Missing => connection.has_secret = false,
+            crate::domain::CredentialState::Unavailable => {}
+        }
+    }
+    let deployment_recovery = deployment::recovery_required(std::path::Path::new(&state_path))
+        .then(|| {
+            "An interrupted deployment requires recovery review; managed writes are disabled"
+                .to_string()
+        });
+    let mut clients = crate::app_sync::targets(state);
+    crate::app_sync::qualify_json_targets(state, &mut clients, &[]);
+    let catalog = deployment::publication::SyncCatalog {
+        connections: &connections,
+        owner: &owner_id,
+        proofs: &ownership,
+        credentials: &credential_statuses,
+    };
+    let mut client_configurations = deployment::publication::observe(&clients, &catalog);
+    if clients
+        .iter()
+        .any(|target| target.kind == crate::domain::ClientKind::GithubCopilotApp && target.detected)
+    {
+        state.app_sync.observe(&catalog, &mut client_configurations);
+    }
+    Ok(DashboardSnapshot {
+        client_configurations,
+        credential_statuses,
+        deployment_recovery,
+        version: STATE_VERSION,
+        state_path,
+        connections,
+        clients,
+        deployments,
+        state_recovery: state_recovery.map(|reason| redact::redact_text(&reason)),
+        usage_db: state.usage_db_status()?,
     })
-    .await
 }
 
 #[tauri::command]
@@ -588,10 +596,17 @@ pub async fn preview_deployment(
     state: State<'_, ManagedState>,
     connection_id: String,
     target_ids: Vec<String>,
+    excluded_target_ids: Option<Vec<String>>,
 ) -> Result<DeploymentPlan, String> {
     let state = state.inner().clone();
     native_job(move || {
-        review_publication(&state, &connection_id, &target_ids).map_err(command_error)
+        review_publication_with_exclusions(
+            &state,
+            &connection_id,
+            &target_ids,
+            excluded_target_ids.as_deref().unwrap_or_default(),
+        )
+        .map_err(command_error)
     })
     .await
 }
@@ -608,11 +623,31 @@ pub fn discard_deployment_preview(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn review_publication(
     state: &ManagedState,
     connection_id: &str,
     target_ids: &[String],
 ) -> AppResult<DeploymentPlan> {
+    review_publication_with_exclusions(state, connection_id, target_ids, &[])
+}
+
+pub(crate) fn review_publication_with_exclusions(
+    state: &ManagedState,
+    connection_id: &str,
+    target_ids: &[String],
+    excluded_target_ids: &[String],
+) -> AppResult<DeploymentPlan> {
+    if target_ids.is_empty()
+        || target_ids.len().saturating_add(excluded_target_ids.len()) > 64
+        || excluded_target_ids
+            .iter()
+            .any(|id| id.len() > 512 || target_ids.contains(id))
+    {
+        return Err(AppError::InvalidInput(
+            "Select a valid set of deployment targets".into(),
+        ));
+    }
     let (connection, secret, context) = {
         let store = state.store()?;
         store.ensure_writable()?;
@@ -635,18 +670,43 @@ pub(crate) fn review_publication(
     let targets = crate::app_sync::publication_targets(state, target_ids);
     let mut preview_connection = connection.clone();
     preview_connection.has_secret = secret.as_deref().is_some_and(|key| !key.trim().is_empty());
-    let mut plan = adapters::preview_resolved(&preview_connection, target_ids, &targets)?;
+    let mut ids = target_ids.to_vec();
+    // An excluded instance may have disappeared since the last dashboard read.
+    // Only discovered identities can be recorded as skipped in this review.
+    ids.extend(
+        excluded_target_ids
+            .iter()
+            .filter(|id| targets.iter().any(|target| &target.id == *id))
+            .cloned(),
+    );
+    let mut plan = adapters::preview_resolved(&preview_connection, &ids, &targets)?;
+    for op in plan
+        .operations
+        .iter_mut()
+        .filter(|op| excluded_target_ids.contains(&op.target_id))
+    {
+        op.supported = false;
+        op.blocker = Some(crate::domain::DeploymentBlocker::NotSelected);
+        op.description = "Target excluded from the reviewed update".into();
+        op.changes.clear();
+        op.requires_restart = false;
+    }
     let context = context.with_app(crate::app_sync::commands::review_publication_approval(
         state,
         &connection,
         &mut plan,
+        secret.as_deref(),
     )?);
-    state
-        .plans()
-        .and_then(|mut plans| plans.insert(&connection, secret.as_deref(), plan, &targets, context))
+    state.plans().and_then(|mut plans| {
+        plans.insert_review(&connection, secret.as_deref(), plan, &targets, context)
+    })
 }
 
 #[tauri::command(rename_all = "camelCase")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Preserve the flat, backwards-compatible Tauri command arguments"
+)]
 pub async fn apply_deployment_plan(
     state: State<'_, ManagedState>,
     plan_id: String,
@@ -654,6 +714,8 @@ pub async fn apply_deployment_plan(
     app_model_references_resolved: Option<bool>,
     app_scope_confirmed: Option<bool>,
     app_recreation_confirmed: Option<bool>,
+    app_storage_protection_confirmed: Option<bool>,
+    overwrite_locally_modified: Option<bool>,
 ) -> Result<ApplyResult, String> {
     let state = state.inner().clone();
     native_job(move || {
@@ -665,6 +727,8 @@ pub async fn apply_deployment_plan(
                 model_references_resolved: app_model_references_resolved == Some(true),
                 scope_confirmed: app_scope_confirmed == Some(true),
                 recreation_confirmed: app_recreation_confirmed == Some(true),
+                storage_protection_confirmed: app_storage_protection_confirmed == Some(true),
+                overwrite_locally_modified: overwrite_locally_modified == Some(true),
             },
         )
         .map_err(command_error)
@@ -677,6 +741,8 @@ pub(crate) struct AppWriteConfirmations {
     pub(crate) model_references_resolved: bool,
     pub(crate) scope_confirmed: bool,
     pub(crate) recreation_confirmed: bool,
+    pub(crate) storage_protection_confirmed: bool,
+    pub(crate) overwrite_locally_modified: bool,
 }
 
 pub(crate) fn apply_reviewed_publication(
@@ -727,7 +793,7 @@ pub async fn preview_revoke_and_delete(
             DeploymentPlan {
                 id: Uuid::new_v4().to_string(), purpose: DeploymentPurpose::RevokeAndDelete,
                 connection_id: connection.id.clone(), connection_name: connection.name.clone(),
-                target_ids: Vec::new(), operations: Vec::new(), app_model_removals:Vec::new(),app_scope_confirmation:false,app_recreates_provider:false,created_at: Utc::now(),
+                target_ids: Vec::new(), operations: Vec::new(), app_model_removals:Vec::new(),app_scope_confirmation:false,app_recreates_provider:false,app_storage_protection:None,created_at: Utc::now(),
             }
         } else {
             adapters::preview_revoke_resolved(&connection, &owned_ids, &targets).map_err(command_error)?
@@ -754,8 +820,22 @@ pub(crate) fn execute_stored_plan(
     stored: StoredPlan,
     app: AppWriteConfirmations,
 ) -> AppResult<ApplyResult> {
+    if stored
+        .plan
+        .operations
+        .iter()
+        .any(|op| op.supported && op.overwrite_required)
+        && !app.overwrite_locally_modified
+    {
+        return Err(AppError::InvalidInput(
+            "Confirm overwriting the reviewed local changes before publishing".into(),
+        ));
+    }
     if stored.plan.app_recreates_provider && !app.recreation_confirmed {
         return Err(AppError::AppProviderRemoved);
+    }
+    if stored.plan.app_storage_protection.is_some() && !app.storage_protection_confirmed {
+        return Err(AppError::AppStorageReview);
     }
     if stored.plan.app_scope_confirmation && !app.scope_confirmed {
         return Err(AppError::InvalidInput(
@@ -807,6 +887,7 @@ pub(crate) fn execute_stored_plan(
             .plan
             .operations
             .iter()
+            .filter(|op| op.supported)
             .map(|op| op.target_id.clone())
             .collect::<Vec<_>>();
         crate::app_sync::publication_targets(state, &selected)
@@ -838,11 +919,21 @@ pub(crate) fn execute_stored_plan(
         &stored.plan.id,
         stored.writes,
     )?;
-    let applied = tx.apply_checked(app.model_references_resolved, &|resource| {
+    let authorize = |resource: &crate::transaction::Resource| {
         state
             .app_sync
             .authorize_publication(&connection, resource, grant.as_ref())
-    });
+    };
+    // All target snapshots are verified and journaled before any permissions
+    // or configuration change. Only the interactive plan holds the ACL review.
+    let applied = app_resources
+        .iter()
+        .try_for_each(|resource| {
+            resource.protect_storage(|| {
+                authorize(&crate::transaction::Resource::AppSqlite(resource.clone()))
+            })
+        })
+        .and_then(|()| tx.apply_checked(app.model_references_resolved, &authorize));
     let failed = applied.is_err();
     let mut detail = "Prepared changes were applied and verified".to_string();
     let mut recovery_failed = false;

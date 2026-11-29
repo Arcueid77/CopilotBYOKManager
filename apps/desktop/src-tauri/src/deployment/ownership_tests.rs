@@ -315,7 +315,7 @@ fn a_new_plan_accepts_manual_edits_but_retains_exact_rollback_and_stale_protecti
             .unwrap();
     tx.apply().unwrap();
     let applied: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(applied[0]["name"], "Keep manual provider");
+    assert_eq!(applied[1]["name"], "Keep manual provider");
     tx.rollback().unwrap();
     assert_eq!(fs::read(path).unwrap(), edited);
     tx.complete().unwrap();

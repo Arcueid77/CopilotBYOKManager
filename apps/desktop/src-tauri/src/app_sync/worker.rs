@@ -56,13 +56,14 @@ pub(super) fn run_once(jobs: &Jobs, state: &ManagedState) -> AppResult<()> {
     if jobs.halted.load(Ordering::Acquire) {
         return Ok(());
     }
-    let (connections, owner) = {
+    let (connections, owner, ownership) = {
         let store = state.store()?;
         store.ensure_writable()?;
         crate::deployment::ensure_no_pending_journal(store.path())?;
         (
             store.connections().to_vec(),
             store.installation_owner_id().to_string(),
+            store.ownership().to_vec(),
         )
     };
     if mode.owner_id != owner {
@@ -75,7 +76,7 @@ pub(super) fn run_once(jobs: &Jobs, state: &ManagedState) -> AppResult<()> {
             let phase = match error {
                 AppError::AppRunning | AppError::AppExitUnverified => Phase::PendingAppExit,
                 AppError::AppScopeChanged => Phase::ConsentRequired,
-                AppError::UnsafeAppPermissions => Phase::Failed,
+                AppError::UnsafeAppPermissions => Phase::UnsafePermissions,
                 _ => Phase::UnsupportedSchema,
             };
             if phase == Phase::PendingAppExit {
@@ -119,7 +120,9 @@ pub(super) fn run_once(jobs: &Jobs, state: &ManagedState) -> AppResult<()> {
             continue;
         }
         let revision = crate::fingerprint::json("app-saved-connection-v2", &(connection, &live))?;
-        if jobs.attempts.lock().map_err(|_| AppError::Lock)?.get(id) == Some(&revision) {
+        if jobs.attempts.lock().map_err(|_| AppError::Lock)?.get(id) == Some(&revision)
+            && sqlite::check_owned(&live, &owner, id, &ownership).is_ok()
+        {
             continue;
         }
         match super::commands::synchronize(state, id) {
@@ -139,29 +142,30 @@ pub(super) fn run_once(jobs: &Jobs, state: &ManagedState) -> AppResult<()> {
                 return Ok(());
             }
             Err(error) => {
-                if jobs.status.lock().map_err(|_| AppError::Lock)?.phase == Phase::ReviewRequired {
-                    return Ok(());
+                let phase = if jobs.status.lock().map_err(|_| AppError::Lock)?.phase
+                    == Phase::ReviewRequired
+                {
+                    Phase::ReviewRequired
+                } else {
+                    match error {
+                        AppError::AppRunning | AppError::AppExitUnverified => Phase::PendingAppExit,
+                        AppError::AppProviderRemoved | AppError::AppStorageReview => {
+                            Phase::ReviewRequired
+                        }
+                        AppError::UnsafeAppPermissions => Phase::UnsafePermissions,
+                        AppError::AppScopeChanged => Phase::ConsentRequired,
+                        AppError::Unsupported(_) | AppError::AppCompatibility(_) => {
+                            Phase::UnsupportedSchema
+                        }
+                        _ => Phase::Conflict,
+                    }
+                };
+                jobs.notify_result(connection, DeploymentPurpose::Deploy, phase, None);
+                if phase == Phase::PendingAppExit {
+                    jobs.set_phase(phase, Some(error.to_string()));
+                } else {
+                    jobs.halt(phase, Some(error.to_string()));
                 }
-                if !matches!(error, AppError::AppRunning | AppError::AppExitUnverified) {
-                    jobs.halted.store(true, Ordering::Release);
-                }
-                jobs.set_phase(
-                    if matches!(error, AppError::AppRunning | AppError::AppExitUnverified) {
-                        Phase::PendingAppExit
-                    } else if matches!(error, AppError::AppProviderRemoved) {
-                        Phase::ReviewRequired
-                    } else if matches!(error, AppError::AppScopeChanged) {
-                        Phase::ConsentRequired
-                    } else if matches!(
-                        error,
-                        AppError::Unsupported(_) | AppError::AppCompatibility(_)
-                    ) {
-                        Phase::UnsupportedSchema
-                    } else {
-                        Phase::Conflict
-                    },
-                    Some(error.to_string()),
-                );
                 return Ok(());
             }
         }

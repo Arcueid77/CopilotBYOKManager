@@ -52,6 +52,9 @@ fn proof(writes: &[PreparedWrite]) -> TargetOwnership {
         target_kind: ClientKind::CopilotCli,
         resource_id: ownership::cli_resource_id(),
         projection_fingerprint: ownership::cli_projection(writes, false).unwrap(),
+        structure_fingerprint: None,
+        secret_revision: None,
+        header_revision: None,
         target_fingerprint: "fixture-target".into(),
         deployed_at: chrono::Utc::now(),
     }

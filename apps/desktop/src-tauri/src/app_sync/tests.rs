@@ -645,7 +645,11 @@ fn manual_deletion_requires_a_fresh_confirmed_publication_to_recreate_the_provid
         db.execute("INSERT INTO provider_models(id,provider_id,model_id,display_name) VALUES('orphan',?1,'foreign','Foreign')", [provider_id]).unwrap();
         drop(db);
         assert!(apply(&stale.id, true).is_err());
-        assert!(review().is_err());
+        let blocked = review().unwrap();
+        assert_eq!(
+            blocked.operations[0].blocker,
+            Some(crate::domain::DeploymentBlocker::ConfigurationConflict)
+        );
         assert_eq!(
             open()
                 .execute("DELETE FROM provider_models WHERE id='orphan'", [])
@@ -730,5 +734,398 @@ fn enabled_empty_scope_lists_app_as_ready_and_a_stale_confirmation_cannot_establ
             crate::domain::DeploymentStatus::Applied
         );
         assert!(state.app_sync.snapshot().unwrap().approve(c, &app).is_ok());
+    });
+}
+
+#[test]
+fn app_dashboard_distinguishes_sync_wait_review_and_consent_bound_overwrite() {
+    use crate::deployment::publication::SyncState;
+    crate::secrets::with_fake_credentials(|| {
+        let (_root, state, target, connections) = fixture();
+        let c = &connections[0];
+        let observe = || {
+            crate::secrets::without_password_reads(|| {
+                let dashboard = crate::commands::dashboard_snapshot(&state).unwrap();
+                let configurations =
+                    serde_json::to_string(&dashboard.client_configurations).unwrap();
+                assert!(!configurations.contains("SYNTHETIC-SELECTED-KEY"));
+                let source = dashboard.client_configurations[0]
+                    .sources
+                    .iter()
+                    .find(|source| source.connection_id.as_deref() == Some(&c.id))
+                    .unwrap();
+                (source.sync_state, source.app_sync_phase.unwrap())
+            })
+        };
+        approve(&state, &target, vec![c.id.clone()]);
+        super::worker::run_once(&state.app_sync, &state).unwrap();
+        assert_eq!(observe(), (SyncState::Current, Phase::SyncedConfiguration));
+
+        let proofs = state.store().unwrap().ownership().to_vec();
+        let mut legacy = proofs.clone();
+        for proof in &mut legacy {
+            proof.structure_fingerprint = None;
+            proof.secret_revision = None;
+            proof.header_revision = None;
+        }
+        state
+            .store()
+            .unwrap()
+            .commit_deployment(vec![], legacy, None)
+            .unwrap();
+        crate::secrets::without_password_reads(|| {
+            let snapshot = crate::commands::dashboard_snapshot(&state).unwrap();
+            let source = snapshot.client_configurations[0]
+                .sources
+                .iter()
+                .find(|s| s.connection_id.as_deref() == Some(&c.id))
+                .unwrap();
+            assert_eq!(source.sync_state, SyncState::Unknown);
+            assert_eq!(
+                source.legacy_comparison,
+                Some(crate::deployment::publication::LegacyComparison::MatchesSaved)
+            );
+            assert_eq!(source.app_sync_phase, None);
+        });
+        state
+            .store()
+            .unwrap()
+            .commit_deployment(vec![], proofs, None)
+            .unwrap();
+
+        let mut draft = input(c);
+        draft.api_key = Some("NEXT-SYNTHETIC-APP-KEY".into());
+        draft.name = "Manager's newer name".into();
+        let saved = state.store().unwrap().upsert_connection(draft).unwrap();
+        assert_eq!(observe(), (SyncState::NeedsUpdate, Phase::PendingSync));
+        sqlite::target::TEST_RUNNING.with(|flag| flag.set(true));
+        let running = observe();
+        sqlite::target::TEST_RUNNING.with(|flag| flag.set(false));
+        assert_eq!(running, (SyncState::Unknown, Phase::PendingAppExit));
+
+        let resource = scoped(&state, &target, &c.id);
+        let db = rusqlite::Connection::open(&target.database).unwrap();
+        db.execute(
+            "UPDATE model_providers SET name='External edit' WHERE id=?1",
+            [&resource.provider_id],
+        )
+        .unwrap();
+        drop(db);
+        super::worker::run_once(&state.app_sync, &state).unwrap();
+        assert_eq!(observe(), (SyncState::LocallyModified, Phase::Conflict));
+        assert_eq!(
+            sqlite::observed_source(&resource).unwrap().unwrap().0,
+            "External edit"
+        );
+
+        let review =
+            || crate::commands::review_publication(&state, &c.id, &[TARGET_ID.into()]).unwrap();
+        let plan = review();
+        let diff = plan.operations[0].diff.as_ref().unwrap();
+        assert!(
+            plan.operations[0].overwrite_required && diff.name_changed && diff.credential_changed
+        );
+        let public = serde_json::to_string(&plan).unwrap();
+        assert!(!public.contains("NEXT-SYNTHETIC-APP-KEY"));
+        assert!(!public.contains("SYNTHETIC-SELECTED-KEY"));
+        assert!(crate::commands::apply_reviewed_publication(
+            &state,
+            &plan.id,
+            true,
+            Default::default()
+        )
+        .is_err());
+        let plan = review();
+        crate::commands::apply_reviewed_publication(
+            &state,
+            &plan.id,
+            true,
+            crate::commands::AppWriteConfirmations {
+                overwrite_locally_modified: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(observe(), (SyncState::Current, Phase::SyncedConfiguration));
+        assert_eq!(
+            sqlite::observed_source(&resource).unwrap().unwrap().0,
+            saved.name
+        );
+
+        let db = rusqlite::Connection::open(&target.database).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        db.execute(
+            "DELETE FROM model_providers WHERE id=?1",
+            [&resource.provider_id],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(
+            observe(),
+            (SyncState::LocallyModified, Phase::ReviewRequired)
+        );
+    });
+}
+
+#[test]
+fn installed_app_reports_unlinked_providers_before_sync_is_enabled() {
+    use crate::deployment::publication::{self, ConfigurationState};
+    crate::secrets::with_fake_credentials(|| {
+        let (root, state, target, _) = fixture();
+        let db = rusqlite::Connection::open(&target.database).unwrap();
+        db.execute_batch("INSERT INTO accounts(id) VALUES('fixture-account');
+            INSERT INTO model_providers(id,name,type,settings_json,account_id) VALUES('linked','Account-only fixture','openai','{}','fixture-account');
+            INSERT INTO provider_models(id,provider_id,model_id,display_name) VALUES('manual-one','manual','one','Model A');").unwrap();
+        drop(db);
+        let before = std::fs::read(&target.database).unwrap();
+        let store = state.store().unwrap();
+        let catalog = publication::SyncCatalog {
+            owner: store.installation_owner_id(),
+            connections: store.connections(),
+            proofs: store.ownership(),
+            credentials: &Default::default(),
+        };
+        let mut configurations =
+            publication::observe(state.test_targets.as_ref().unwrap(), &catalog);
+        crate::secrets::without_password_reads(|| {
+            state.app_sync.observe_using(
+                &catalog,
+                &mut configurations,
+                |catalog, saved, enabled| {
+                    assert!(saved.is_none() && !enabled);
+                    sqlite::observe_configuration(catalog, Some(&target), enabled)
+                },
+            )
+        });
+        let app = &configurations[0];
+        assert_eq!(app.state, ConfigurationState::Available);
+        assert_eq!(app.sources.len(), 1);
+        assert_eq!(app.sources[0].name, "Foreign provider");
+        assert_eq!(app.sources[0].model_count, 1);
+        assert!(
+            app.sources[0].connection_id.is_none() && app.sources[0].manual_deletion_id.is_none()
+        );
+        assert!(store.ownership().is_empty());
+        assert!(!root.path().join("app-sync.json").exists());
+        assert_eq!(std::fs::read(&target.database).unwrap(), before);
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_read_shared_app_uses_normal_review_then_private_publication_and_automatic_sync() {
+    use crate::{
+        commands::dashboard_snapshot,
+        deployment::publication::{ConfigurationIssue, ConfigurationState, SyncState},
+        domain::{AppStorageProtection, DeploymentStatus},
+    };
+    crate::secrets::with_fake_credentials(|| {
+        let (root, state, target, connections) = fixture();
+        let c = &connections[0];
+        approve(&state, &target, vec![c.id.clone()]);
+        super::worker::run_once(&state.app_sync, &state).unwrap();
+        let before = std::fs::read(&target.database).unwrap();
+        sqlite::tests::set_test_dacl(
+            root.path(),
+            "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)(A;OICI;FRFX;;;BU)",
+        );
+        sqlite::tests::set_test_dacl(
+            &target.database,
+            "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;FRFX;;;BU)",
+        );
+        let observe = || {
+            crate::secrets::without_password_reads(|| {
+                dashboard_snapshot(&state)
+                    .unwrap()
+                    .client_configurations
+                    .remove(0)
+            })
+        };
+        let catalog = observe();
+        assert_eq!(catalog.state, ConfigurationState::Available);
+        assert_eq!(catalog.issue, None);
+        assert_eq!(catalog.write_blocker, None);
+        assert_eq!(catalog.sources.len(), 2);
+        let owned = catalog
+            .sources
+            .iter()
+            .find(|s| s.connection_id.as_deref() == Some(&c.id))
+            .unwrap();
+        assert!(!owned.not_observed && owned.model_count > 0);
+        assert_eq!(owned.sync_state, SyncState::Current);
+        assert_eq!(owned.app_sync_phase, Some(Phase::SyncedConfiguration));
+        assert!(catalog
+            .sources
+            .iter()
+            .all(|s| s.manual_deletion_id.is_none()));
+        assert!(!serde_json::to_string(&catalog)
+            .unwrap()
+            .contains("SYNTHETIC-SELECTED-KEY"));
+        let mut change = input(c);
+        change.name = "Changed in manager".into();
+        state.store().unwrap().upsert_connection(change).unwrap();
+        let saved = observe()
+            .sources
+            .into_iter()
+            .find(|s| s.connection_id.as_deref() == Some(&c.id))
+            .unwrap();
+        assert_eq!(saved.sync_state, SyncState::NeedsUpdate);
+        assert_eq!(saved.name, owned.name);
+        let review =
+            || crate::commands::review_publication(&state, &c.id, &[TARGET_ID.into()]).unwrap();
+        let plan = review();
+        assert!(
+            plan.operations[0].supported,
+            "{:?}",
+            plan.operations[0].blocker
+        );
+        assert_eq!(
+            plan.app_storage_protection,
+            Some(AppStorageProtection::DatabaseFilesAndInheritance)
+        );
+        assert!(crate::commands::apply_reviewed_publication(
+            &state,
+            &plan.id,
+            true,
+            crate::commands::AppWriteConfirmations {
+                scope_confirmed: true,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(target.verify().is_err());
+        assert_eq!(std::fs::read(&target.database).unwrap(), before);
+        let plan = review();
+        let result = crate::commands::apply_reviewed_publication(
+            &state,
+            &plan.id,
+            true,
+            crate::commands::AppWriteConfirmations {
+                storage_protection_confirmed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            result.records[0].status,
+            DeploymentStatus::Applied,
+            "{}",
+            result.records[0].detail
+        );
+        assert!(target.verify().is_ok());
+        assert_eq!(review().app_storage_protection, None);
+        let mut change = input(c);
+        change.name = "Automatic follow-up".into();
+        state.store().unwrap().upsert_connection(change).unwrap();
+        super::worker::run_once(&state.app_sync, &state).unwrap();
+        let observed = observe();
+        let owned = observed
+            .sources
+            .iter()
+            .find(|s| s.connection_id.as_deref() == Some(&c.id))
+            .unwrap();
+        assert_eq!(owned.name, "Automatic follow-up");
+        assert_eq!(owned.sync_state, SyncState::Current);
+        sqlite::tests::set_test_dacl(&target.database, "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;FW;;;BU)");
+        let unsafe_store = observe();
+        assert_eq!(unsafe_store.state, ConfigurationState::Unavailable);
+        assert_eq!(
+            unsafe_store.issue,
+            Some(ConfigurationIssue::UnsafePermissions)
+        );
+        assert!(unsafe_store.sources.iter().all(|s| s.not_observed));
+    });
+}
+
+#[test]
+fn a_replaced_app_database_shows_its_own_catalog_without_adopting_old_write_scope() {
+    use crate::deployment::publication::ConfigurationState;
+    crate::secrets::with_fake_credentials(|| {
+        let (root, state, old, connections) = fixture();
+        let c = &connections[0];
+        approve(&state, &old, vec![c.id.clone()]);
+        super::worker::run_once(&state.app_sync, &state).unwrap();
+        std::fs::rename(&old.database, root.path().join("old-data.db")).unwrap();
+        let replacement = sqlite::tests::database(&old.database);
+        assert!(!replacement.same_store(&old));
+        let mut dashboard = crate::secrets::without_password_reads(|| {
+            crate::commands::dashboard_snapshot(&state).unwrap()
+        });
+        let app = dashboard.client_configurations.remove(0);
+        assert_eq!(app.state, ConfigurationState::Available);
+        assert_eq!(app.sources.len(), 1);
+        assert_eq!(app.sources[0].name, "Foreign provider");
+        assert!(app.sources[0].connection_id.is_none());
+        assert!(matches!(
+            state.app_sync.approval(c, false),
+            Err(AppError::AppScopeChanged | AppError::PlanChanged)
+        ));
+        assert!(state
+            .app_sync
+            .snapshot()
+            .unwrap()
+            .target
+            .unwrap()
+            .same_store(&old));
+        assert!(scoped(&state, &replacement, &c.id)
+            .read()
+            .unwrap()
+            .is_none());
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_later_target_failure_restores_app_rows_and_retry_only_updates_the_failed_selection() {
+    use crate::domain::DeploymentStatus;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    crate::secrets::with_fake_credentials(|| {
+        let (root, mut state, target, connections) = fixture();
+        let c = &connections[0];
+        approve(&state, &target, vec![c.id.clone()]);
+        let path = root.path().join("vscode-models.json");
+        std::fs::write(&path, b"[]").unwrap();
+        let code_id = "vscode:stable:default".to_string();
+        state.test_targets.as_mut().unwrap().push(ClientTarget {
+            id: code_id.clone(),
+            kind: ClientKind::VsCodeCopilot,
+            name: "Fixture VS Code".into(),
+            path: Some(path.to_string_lossy().into_owned()),
+            detail: String::new(),
+            detected: true,
+            supports_write: true,
+            status: ClientStatus::Available,
+            diagnostic: None,
+        });
+        let review =
+            |ids: &[String]| crate::commands::review_publication(&state, &c.id, ids).unwrap();
+        let apply =
+            |id| crate::commands::apply_reviewed_publication(&state, id, true, Default::default());
+        let plan = review(&[TARGET_ID.into(), code_id.clone()]);
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+            .unwrap();
+        let failed = apply(&plan.id).unwrap();
+        drop(locked);
+        assert_eq!(failed.records.len(), 2);
+        assert!(failed
+            .records
+            .iter()
+            .all(|record| record.status == DeploymentStatus::Failed));
+        assert!(!crate::deployment::recovery_required(
+            state.store().unwrap().path()
+        ));
+        assert!(scoped(&state, &target, &c.id).read().unwrap().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+        assert!(matches!(apply(&plan.id), Err(AppError::PlanUnavailable)));
+
+        let retry = review(&[code_id]);
+        assert_ne!(retry.id, plan.id);
+        let published = apply(&retry.id).unwrap();
+        assert_eq!(published.records[0].status, DeploymentStatus::Applied);
+        assert!(scoped(&state, &target, &c.id).read().unwrap().is_none());
     });
 }

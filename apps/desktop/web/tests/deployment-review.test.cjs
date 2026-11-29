@@ -68,3 +68,31 @@ test("duplicate preview and apply clicks cannot start concurrent requests", asyn
   await apply;
   assert.equal(calls, 2);
 });
+
+test("unchecking a target discards its plan and retry obtains a new scoped plan with fresh confirmation", async () => {
+  const calls = [];
+  let generated = 0;
+  const session = createSession(async (command, args) => {
+    calls.push({ command, args });
+    if (command === "preview_deployment") return { id: `plan-${++generated}` };
+    if (args.planId === "plan-2") return { records: [{ status: "applied" }, { status: "skipped" }] };
+    if (command === "apply_deployment_plan") throw new Error("PlanChanged");
+  });
+  await session.preview("connection", ["good", "blocked"]);
+  session.invalidate();
+  await Promise.resolve();
+  await session.preview("connection", ["good"], ["blocked"]);
+  await session.apply();
+  await assert.rejects(session.apply(), /Preview/);
+  await session.preview("connection", ["blocked"]);
+  await assert.rejects(session.apply({ overwriteLocallyModified: true, appScopeConfirmed: true, appModelReferencesResolved: true }), /PlanChanged/);
+  assert.deepEqual(calls, [
+    { command: "preview_deployment", args: { connectionId: "connection", targetIds: ["good", "blocked"] } },
+    { command: "discard_deployment_preview", args: { planId: "plan-1" } },
+    { command: "preview_deployment", args: { connectionId: "connection", targetIds: ["good"], excludedTargetIds: ["blocked"] } },
+    { command: "apply_deployment_plan", args: { planId: "plan-2", confirmed: true } },
+    { command: "preview_deployment", args: { connectionId: "connection", targetIds: ["blocked"] } },
+    { command: "apply_deployment_plan", args: { planId: "plan-3", confirmed: true, overwriteLocallyModified: true, appScopeConfirmed: true, appModelReferencesResolved: true } },
+  ]);
+  assert.equal(session.plan, null);
+});

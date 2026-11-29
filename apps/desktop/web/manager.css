@@ -541,7 +541,7 @@ html, body { background: var(--bg); }
 .switch.manager-switch > span { display: none; }
 .manager-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .manager-switch[aria-checked="false"] { background: var(--border-strong); border-color: var(--border-strong); }
-.status-pill.partial, .status-pill.manual, .status-pill.unsupported, .status-pill.missing { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
+.status-pill.partial, .status-pill.manual, .status-pill.unsupported, .status-pill.missing, .status-pill.recordOnly { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .status-pill.unavailable { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 .status-pill.sync { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .status-pill.empty { color: var(--muted); background: var(--panel-subtle); border-color: var(--border); }
@@ -630,6 +630,13 @@ html, body { background: var(--bg); }
 .modal .manager-target strong { font-size: 13px; overflow-wrap: anywhere; }
 .modal .manager-target small { font-size: 12px; }
 .modal .manager-target small.target-blocked { color: var(--danger); }
+.modal .manager-target .sync-status { margin-top: 4px; }
+.sync-status { max-width: 100%; white-space: normal; vertical-align: middle; }
+.deployment-diffs { margin-block: 10px; }
+.deployment-diffs h3 { font-size: 13px; }
+.deployment-diffs ul { list-style: none; padding: 0; margin-block: 6px; }
+.deployment-diffs li { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.deployment-diffs li > span { color: var(--muted); }
 .modal .manager-preview-actions { display: flex; justify-content: flex-end; gap: 10px; margin: 20px -24px -22px; padding: 16px 24px; border-top: 1px solid var(--border); background: var(--panel); }
 .modal .manager-operation { margin-top: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
 .modal .manager-operation h3 { font-size: 13px; }

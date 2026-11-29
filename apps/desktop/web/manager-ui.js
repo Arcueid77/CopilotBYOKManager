@@ -36,16 +36,34 @@
     </article>`;
   }
 
+  function syncBadge(source, options) {
+    const label = clients.syncLabel(source, options);
+    if (!label) return "";
+    const tone = source.syncState === "locallyModified" || source.appSyncPhase === "conflict" ? "danger" : clients.needsReview(source) || source.appSyncPhase === "unsafePermissions" ? "warning" : "empty";
+    return `<span class="status-pill sync-status ${tone}" data-sync-state="${escape(source.syncState)}">${escape(label)}</span>`;
+  }
+
+  function permissionNote(client, snapshot, data, visibleSources) {
+    const config = clients.configuration(client, snapshot);
+    if (config?.issue === "unsafePermissions" && visibleSources.length) return `<small class="manager-meta">${tr("App 存储权限阻止了配置核对。")}</small>`;
+    if (config?.state !== "available" || config.writeBlocker !== "unsafeClientPermissions" || !(data.appSync?.enabled ?? client.supportsWrite)
+        || visibleSources.some(source => source.appSyncPhase === "unsafePermissions")) return "";
+    return `<small class="manager-meta">${tr("同步受文件权限限制")}</small>`;
+  }
+
   function currentSources(client, snapshot, data = {}, compact = false) {
       const current = clients.configurationState(client, snapshot, data);
-      const chips = current.sources.map(source => {
+      const unavailable = (clients.configuration(client, snapshot)?.sources ?? []).filter(source => source.notObserved);
+      const chips = [...current.sources, ...unavailable].map(source => {
         const connection = snapshot.connections.find(connection => connection.id === source.connectionId);
         if (source.manual) return `<span class="manager-source" data-source-state="${escape(source.state)}">${escape(source.name)} · ${source.state === "userConfirmed" ? tr("你已确认") : tr("修改后待确认")}</span>`;
-        const text = Number.isInteger(source.modelCount) && source.modelCount >= 0 ? tr("{0} 个模型", source.modelCount) : tr("模型数量未知");
-        return `<span class="manager-source" data-source-state="configured">${escape(clients.sourceName(source, snapshot))} · ${text}${connection?.enabled === false ? tr(" · 已停用，配置保留") : ""}</span>`;
+        if (source.notObserved && compact && current.state === "recordOnly") return `<span class="manager-source" data-source-state="unavailable">${tr("上次发布：{0}", escape(clients.sourceName(source, snapshot)))} ${source.appSyncPhase === "reviewRequired" ? "" : syncBadge(source)}</span>`;
+        const text = source.notObserved ? tr("仅有管理器的同步记录") : Number.isInteger(source.modelCount) && source.modelCount >= 0 ? tr("{0} 个模型", source.modelCount) : tr("模型数量未知");
+        return `<span class="manager-source" data-source-state="${source.notObserved ? "unavailable" : "configured"}">${escape(clients.sourceName(source, snapshot))} · ${text}${connection?.enabled === false ? tr(" · 已停用，配置保留") : ""} ${syncBadge(source)}</span>`;
       });
       const visible = chips.slice(0, 3).join("") + (chips.length > 3 ? compact ? `<span class="manager-extra-summary">${tr("另有 {0} 个来源", chips.length - 3)}</span>` : `<details class="manager-extra-sources"><summary>${tr("另有 {0} 个来源", chips.length - 3)}</summary><div class="manager-sources">${chips.slice(3).join("")}</div></details>` : "");
-      return `<div class="app-current-state" data-configuration-state="${escape(current.state)}">${visible ? `<div class="manager-sources">${visible}</div>` : `<p class="manager-meta">${escape(current.detail)}</p>`}</div>`;
+      const note = permissionNote(client, snapshot, data, [...current.sources, ...unavailable].slice(0, 3));
+      return `<div class="app-current-state" data-configuration-state="${escape(current.state)}">${visible ? `<div class="manager-sources">${visible}</div>` : `<p class="manager-meta">${escape(current.detail)}</p>`}${note}</div>`;
   }
 
   function sourceRows(snapshot, data = {}) {
@@ -63,6 +81,32 @@
     return rows;
   }
 
+  function pendingUpdates(snapshot) {
+    if (frozen(snapshot)) return [];
+    return snapshot.connections.flatMap(connection => {
+      if (connection.enabled === false) return [];
+      const targets = clients.affectedTargets(connection.id, snapshot);
+      return targets.length ? [{ connection, targets }] : [];
+    });
+  }
+
+  function retryable(record, connection) {
+    return connection && connection.enabled !== false && (!record.purpose || record.purpose === "deploy")
+      && ["skipped", "failed", "rolledBack", "rolled-back"].includes(record.status);
+  }
+
+  function retryTargets(snapshot, planId, connectionId) {
+    if (frozen(snapshot)) return [];
+    const connection = snapshot.connections.find(item => item.id === connectionId);
+    const records = snapshot.deployments.filter(record => record.connectionId === connectionId);
+    if (!records.some(record => record.planId === planId && (!record.purpose || record.purpose === "deploy"))) return [];
+    const latest = new Map();
+    for (const record of records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+      if (!latest.has(record.targetId)) latest.set(record.targetId, record);
+    }
+    return [...latest.values()].filter(record => retryable(record, connection)).map(record => record.targetId);
+  }
+
   function lastResult(snapshot, native, showHistory = true) {
     const records = snapshot.deployments.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     if (!records.length) return `<p class="manager-meta">${tr("尚无发布记录")}</p>`;
@@ -70,7 +114,8 @@
     const applied = batch.filter(record => record.status === "applied").length;
     const failed = batch.filter(record => record.status === "failed").length;
     const manual = batch.filter(record => record.status === "skipped").length;
-    return `<div class="manager-result"><span>${tr("{0}{1} · {2} 个目标已应用{3}{4}", native ? "" : tr("模拟 · "), date(last.createdAt), applied, manual ? tr(" · {0} 个未自动处理", manual) : "", failed ? tr(" · {0} 个失败", failed) : "")}</span>${showHistory ? `<button class="button ghost small" data-action="view-publication-history">${tr("查看记录")}</button>` : ""}</div>
+    const retry = new Set(last.planId ? retryTargets(snapshot, last.planId, last.connectionId) : []);
+    return `<div class="manager-result"><span>${tr("{0}{1} · {2} 个目标已应用{3}{4}", native ? "" : tr("模拟 · "), date(last.createdAt), applied, manual ? tr(" · {0} 个未自动处理", manual) : "", failed ? tr(" · {0} 个失败", failed) : "")}</span>${retry.size ? `<button class="button ghost small" data-action="retry-publication" data-id="${escape(last.connectionId)}" data-plan-id="${escape(last.planId)}">${tr("重试未更新或失败的目标")}</button>` : ""}${showHistory ? `<button class="button ghost small" data-action="view-publication-history">${tr("查看记录")}</button>` : ""}</div>
       <ul class="manager-result-targets">${batch.map(record => {
         const client = snapshot.clients.find(client => client.id === record.targetId);
         const connection = snapshot.connections.find(connection => connection.id === record.connectionId);
@@ -82,7 +127,8 @@
         const action = canEdit ? `<button class="button ghost small manager-result-action" data-action="edit-connection" data-id="${escape(connection.id)}">${tr("编辑供应商")}</button>`
           : canGuide ? `<button class="button ghost small manager-result-action" data-action="client-guide" data-id="${escape(client.id)}" data-provider-id="${escape(connection?.id ?? "")}">${tr("配置指引")}</button>`
           : manualGuide ? `<button class="button ghost small manager-result-action" data-action="setup-manual" data-id="${escape(connection.id)}">${tr("配置指引")}</button>` : "";
-        return `<li><strong>${escape(connection?.name ?? tr("供应商已移除"))} → ${escape(clients.publicationName(record, snapshot))}</strong><span>${escape(clients.publicationStatus(record.status))}</span>${blocker ? `<p>${escape(blocker)}</p>` : ""}${steps.map(text => `<p>${escape(text)}</p>`).join("")}${action}${record.status !== "applied" && record.detail ? `<details><summary>${tr("操作明细")}</summary><p>${escape(record.detail)}</p></details>` : ""}</li>`;
+        const retryAction = retry.has(record.targetId) && retryable(record, connection) ? `<button class="button ghost small manager-result-action" data-action="retry-publication" data-id="${escape(connection.id)}" data-plan-id="${escape(record.planId)}" data-client-id="${escape(record.targetId)}">${tr("重试此目标")}</button>` : "";
+        return `<li><strong>${escape(connection?.name ?? tr("供应商已移除"))} → ${escape(clients.publicationName(record, snapshot))}</strong><span>${escape(clients.publicationStatus(record.status))}</span>${blocker ? `<p>${escape(blocker)}</p>` : ""}${steps.map(text => `<p>${escape(text)}</p>`).join("")}${action}${retryAction}${record.status !== "applied" && record.detail ? `<details><summary>${tr("操作明细")}</summary><p>${escape(record.detail)}</p></details>` : ""}</li>`;
       }).join("")}</ul>`;
   }
 
@@ -107,5 +153,5 @@
       <section class="manager-section manager-surface"><h2 id="publication-result-title">${tr("最近一次发布")}</h2>${lastResult(snapshot, native)}</section></div>`;
   }
 
-  return { escape, policy, connectionCard, currentSources, sourceRows, pending, lastResult, publicationSteps, renderHome };
+  return { escape, policy, connectionCard, currentSources, sourceRows, pending, pendingUpdates, syncBadge, permissionNote, lastResult, retryTargets, publicationSteps, renderHome };
 });

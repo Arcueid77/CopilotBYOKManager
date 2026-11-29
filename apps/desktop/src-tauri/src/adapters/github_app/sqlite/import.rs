@@ -8,6 +8,7 @@ use crate::error::AppResult;
 use crate::provider_import::{bearer_key, protocol, Catalog, ModelFields};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 pub(crate) fn observed_catalog(
     target: &Target,
     owned: &BTreeMap<String, String>,
@@ -15,7 +16,7 @@ pub(crate) fn observed_catalog(
     let _guard = target.verify()?;
     let db = open_readonly(&target.database)?;
     target.check_schema(&db)?;
-    Ok(provider_catalog(&db, target, owned)?
+    Ok(provider_catalog(&db, target, owned, true)?
         .into_values()
         .collect())
 }
@@ -24,6 +25,7 @@ pub(super) fn provider_catalog(
     db: &rusqlite::Connection,
     target: &Target,
     owned: &BTreeMap<String, String>,
+    deletion_selectors: bool,
 ) -> AppResult<BTreeMap<String, ConfiguredSource>> {
     let account_scope = if target.format.has_account() {
         "p.account_id IS NULL"
@@ -71,7 +73,10 @@ pub(super) fn provider_catalog(
         .map(|(id, (name, count))| {
             let mut source =
                 ConfiguredSource::new(&name, owned.get(&id).map(String::as_str), count)?;
-            if source.connection_id.is_none() && super::manual::eligible_id(&id) {
+            if deletion_selectors
+                && source.connection_id.is_none()
+                && super::manual::eligible_id(&id)
+            {
                 source.manual_deletion_id = Some(super::manual::selector(target, &id, &source)?);
             }
             Ok((id, source))

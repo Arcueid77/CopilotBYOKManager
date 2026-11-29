@@ -1,6 +1,20 @@
 # CopilotBYOKManager implementation status
 
-Updated 2026-11-27 for v0.2.6 Copilot App provider management. Initial release engineering started at `83a82db3555eb0defa278bd6e042b7c55a76088f`; source and evidence are recorded below. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) separate the core release from the retained extended milestone. Public versions and their exact build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+Updated 2026-11-29 for v0.3.0 provider change review, batch publication and per-target retry. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+
+## 2026-11-29 · Detect App configuration independently of sync permissions
+
+Overview and Apps show the verified App's non-account-linked providers and model counts with sync on or off. A confirmed publication can now prepare private Windows database and journal permissions when the existing sharing grants are read-only. The preview identifies changes to file inheritance in the database directory. A retained record whose provider is absent from the live catalog offers republication. Legacy records with matching endpoint and model metadata keep their configured state without a review prompt. Scoped comparisons read header names and credential presence through a metadata projection.
+
+Windows fixtures exercise private writes with directory readers, real SQLite journal creation, both existing and inheritable read grants, unsafe modification rights, and disabled sync. A normal Windows desktop read verified a retained record against the live catalog. The browser regression covers the read-only configuration on Overview, Apps and in the management dialog.
+
+App lists use one Configured badge for both current configurations and matching legacy records. Publication review shows the verified sync state. The bilingual web regressions and the 20-scenario browser run cover mixed publication baselines, conflicts, batch selection and retry.
+
+## 2026-11-28 · Provider changes for 0.3
+
+Overview, Providers and Apps show whether owned configurations are current, need an update, were edited locally or cannot be compared. Updating starts with the pending targets selected. The preview summarizes endpoint, protocol, name and model changes and shows whether the credential changed. Overwriting local edits requires confirmation. Excluded and failed targets can be reviewed again individually or together with fresh previews. Copilot App shows waiting, review and conflict states under its existing opt-in scope.
+
+The dashboard compares adapter-specific structures and saved credential and header revisions. A target edit that changes only a credential or header value is detected during native publication review. Existing ownership without a structural baseline stays unknown until publication establishes one. Keychain observation was type-checked for Apple Silicon. Local Windows Rust fixtures and 19 isolated browser scenarios covered the update, overwrite and retry flows. Real-client acceptance remains open.
 
 ## 2026-11-27 · Delete a manually added Copilot App provider
 

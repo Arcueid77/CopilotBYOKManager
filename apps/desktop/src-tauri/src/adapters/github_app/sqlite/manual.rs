@@ -179,7 +179,7 @@ pub(crate) fn review(
     let _guard = target.verify()?;
     let db = open_readonly(&target.database)?;
     target.check_schema(&db)?;
-    let (id, source) = import::provider_catalog(&db, target, &BTreeMap::new())?
+    let (id, source) = import::provider_catalog(&db, target, &BTreeMap::new(), true)?
         .into_iter()
         .find(|(_, source)| source.manual_deletion_id.as_deref() == Some(selection))
         .ok_or(AppError::PlanChanged)?;

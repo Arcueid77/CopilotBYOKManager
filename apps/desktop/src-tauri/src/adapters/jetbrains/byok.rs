@@ -290,12 +290,12 @@ pub(super) fn check_namespace(path: &Path) -> AppResult<()> {
     parse(safe_io::read_optional(path, MAX_BYTES)?.as_deref()).map(|_| ())
 }
 
-fn projection(map: &Map<String, Value>, owned: &[String; 3]) -> AppResult<String> {
+fn projection(map: &Map<String, Value>, owned: &[String; 3], canonical: bool) -> AppResult<String> {
     let values = owned
         .iter()
         .map(|key| (key, map.get(key)))
         .collect::<BTreeMap<_, _>>();
-    fingerprint::json("jetbrains-owned-provider-v1", &values)
+    crate::deployment::projection::json_claim("jetbrains-owned-provider-v1", &values, canonical)
 }
 
 pub(crate) fn observe_current(
@@ -324,11 +324,26 @@ pub(crate) fn observe_current(
             .unwrap_or(provider);
         let name =
             crate::redact::redact_with_secret(name, map.get(&owned[0]).and_then(Value::as_str));
-        sources.push(ConfiguredSource::new(
+        let mut source = ConfiguredSource::new(
             &name,
             config.get(CONNECTION).and_then(Value::as_str),
             models.len(),
-        )?);
+        )?;
+        if let (Some(owner), Some(connection)) =
+            (config[OWNER].as_str(), config[CONNECTION].as_str())
+        {
+            if config[MANAGED].as_bool() == Some(true)
+                && config[SCHEMA] == SCHEMA_VERSION
+                && provider_name(owner, connection)? == provider
+                && owned.iter().all(|key| map.contains_key(key))
+                && !map
+                    .keys()
+                    .any(|key| key.starts_with(&format!("{provider}-")) && !owned.contains(key))
+            {
+                source.set_structure(owner, structure(&map, &owned));
+            }
+        }
+        sources.push(source);
         if sources.len() > 256 {
             return Err(invalid("Too many provider groups"));
         }
@@ -471,52 +486,8 @@ pub(super) fn prepare_at(
         let secret = secret.filter(|s| !s.is_empty()).ok_or_else(|| {
             invalid("JetBrains provider key is unavailable; no configuration was written")
         })?;
-        let protocol = match connection.protocol {
-            ApiProtocol::ChatCompletions => "chatCompletions",
-            ApiProtocol::Responses => "responses",
-            ApiProtocol::Messages => "messages",
-        };
-        desired.insert(owned[0].clone(), json!(secret));
-        desired.insert(
-            owned[1].clone(),
-            json!({ "groupName":connection.name, "apiType":protocol,
-            MANAGED:true, OWNER:owner, CONNECTION:connection.id, SCHEMA:SCHEMA_VERSION }),
-        );
-        let headers = connection
-            .headers
-            .iter()
-            .map(|(name, value)| (name.clone(), value.replace("${apiKey}", secret)))
-            .collect::<BTreeMap<_, _>>();
-        let mut models = Map::new();
-        for model in connection.enabled_models() {
-            let mut capabilities = Map::new();
-            capabilities.insert("name".into(), json!(model.name));
-            capabilities.insert(
-                "toolCalling".into(),
-                json!(model.capabilities.tool_calling.unwrap_or(true)),
-            );
-            capabilities.insert(
-                "vision".into(),
-                json!(model.capabilities.vision.unwrap_or(false)),
-            );
-            for (key, value) in [
-                ("maxInputTokens", model.capabilities.context_window),
-                ("maxOutputTokens", model.capabilities.max_output_tokens),
-            ] {
-                if let Some(value) = value {
-                    capabilities.insert(key.into(), json!(value));
-                }
-            }
-            if let Some(value) = model.capabilities.reasoning {
-                capabilities.insert("thinking".into(), json!(value));
-            }
-            if !headers.is_empty() {
-                capabilities.insert("requestHeaders".into(), json!(headers));
-            }
-            models.insert(model.model_id.clone(), json!({"deploymentUrl":connection.base_url, "isRegistered":true, "isCustomModel":true, "modelCapabilities":capabilities}));
-        }
-        desired.insert(owned[2].clone(), Value::Object(models));
-        Some(projection(&desired, &owned)?)
+        desired.extend(render(connection, secret, owner, &owned));
+        Some(projection(&desired, &owned, true)?)
     };
     let after = if desired == original {
         before.clone()
@@ -539,6 +510,157 @@ pub(super) fn prepare_at(
         return Err(AppError::PlanChanged);
     }
     Ok((write, after_projection))
+}
+
+fn render(
+    connection: &Connection,
+    secret: &str,
+    owner: &str,
+    owned: &[String; 3],
+) -> Map<String, Value> {
+    let mut desired = Map::new();
+    let protocol = match connection.protocol {
+        ApiProtocol::ChatCompletions => "chatCompletions",
+        ApiProtocol::Responses => "responses",
+        ApiProtocol::Messages => "messages",
+    };
+    desired.insert(owned[0].clone(), json!(secret));
+    desired.insert(
+        owned[1].clone(),
+        json!({ "groupName":connection.name, "apiType":protocol,
+        MANAGED:true, OWNER:owner, CONNECTION:connection.id, SCHEMA:SCHEMA_VERSION }),
+    );
+    let headers = connection
+        .headers
+        .iter()
+        .map(|(name, value)| (name.clone(), value.replace("${apiKey}", secret)))
+        .collect::<BTreeMap<_, _>>();
+    let mut models = Map::new();
+    for model in connection.enabled_models() {
+        let mut capabilities = Map::new();
+        capabilities.insert("name".into(), json!(model.name));
+        capabilities.insert(
+            "toolCalling".into(),
+            json!(model.capabilities.tool_calling.unwrap_or(true)),
+        );
+        capabilities.insert(
+            "vision".into(),
+            json!(model.capabilities.vision.unwrap_or(false)),
+        );
+        for (key, value) in [
+            ("maxInputTokens", model.capabilities.context_window),
+            ("maxOutputTokens", model.capabilities.max_output_tokens),
+        ] {
+            if let Some(value) = value {
+                capabilities.insert(key.into(), json!(value));
+            }
+        }
+        if let Some(value) = model.capabilities.reasoning {
+            capabilities.insert("thinking".into(), json!(value));
+        }
+        if !headers.is_empty() {
+            capabilities.insert("requestHeaders".into(), json!(headers));
+        }
+        models.insert(model.model_id.clone(), json!({"deploymentUrl":connection.base_url, "isRegistered":true, "isCustomModel":true, "modelCapabilities":capabilities}));
+    }
+    desired.insert(owned[2].clone(), Value::Object(models));
+    desired
+}
+
+fn structure(
+    map: &Map<String, Value>,
+    owned: &[String; 3],
+) -> AppResult<crate::deployment::projection::Projection> {
+    use crate::deployment::projection::{fields, header_names, scalar, Model, Projection};
+    let config = &map[&owned[1]];
+    let mut projected = Projection {
+        name: scalar(&config["groupName"]),
+        protocol: scalar(&config["apiType"]),
+        key_present: map[&owned[0]].as_str().is_some_and(|key| !key.is_empty()),
+        ..Default::default()
+    };
+    let models = map[&owned[2]].as_object().ok_or_else(ownership::conflict)?;
+    for (id, model) in models {
+        let caps = &model["modelCapabilities"];
+        projected.add_model(
+            id,
+            Model {
+                endpoint: scalar(&model["deploymentUrl"]),
+                settings: json!((
+                    fields(model, &["isRegistered", "isCustomModel"]),
+                    fields(
+                        caps,
+                        &[
+                            "name",
+                            "toolCalling",
+                            "vision",
+                            "thinking",
+                            "maxInputTokens",
+                            "maxOutputTokens"
+                        ]
+                    ),
+                    header_names(&caps["requestHeaders"])
+                )),
+                ..Default::default()
+            },
+        )?;
+    }
+    projected.order.sort(); // The upstream model catalog is a map.
+    Ok(projected)
+}
+
+pub(crate) fn desired_structure(connection: &Connection, owner: &str) -> AppResult<String> {
+    let owned = keys(&provider_name(owner, &connection.id)?);
+    let key = if connection.has_secret {
+        crate::deployment::projection::KEY_PRESENT
+    } else {
+        ""
+    };
+    structure(&render(connection, key, owner, &owned), &owned)?.fingerprint()
+}
+
+pub(crate) fn publication_change(
+    write: &transaction::PreparedWrite,
+    owner: &str,
+    connection: &Connection,
+) -> AppResult<crate::deployment::projection::Change> {
+    use crate::deployment::projection::header_settings;
+    let before = parse(write.before.as_deref())?;
+    let after = parse(write.after.as_deref())?;
+    let owned = keys(&provider_name(owner, &connection.id)?);
+    let has_before = before.contains_key(&owned[1]);
+    let has_after = after.contains_key(&owned[1]);
+    let old_key = before.get(&owned[0]);
+    let new_key = after.get(&owned[0]);
+    let headers_changed = match (
+        before.get(&owned[2]).and_then(Value::as_object),
+        after.get(&owned[2]).and_then(Value::as_object),
+    ) {
+        (Some(before), Some(after)) => before.iter().any(|(id, old)| {
+            after.get(id).is_some_and(|new| {
+                header_settings(
+                    &old["modelCapabilities"]["requestHeaders"],
+                    old_key.and_then(Value::as_str),
+                ) != header_settings(
+                    &new["modelCapabilities"]["requestHeaders"],
+                    new_key.and_then(Value::as_str),
+                )
+            })
+        }),
+        _ => false,
+    };
+    Ok(crate::deployment::projection::Change {
+        before: has_before.then(|| structure(&before, &owned)).transpose()?,
+        after: has_after.then(|| structure(&after, &owned)).transpose()?,
+        before_claim: has_before
+            .then(|| projection(&before, &owned, true))
+            .transpose()?,
+        legacy_before_claim: has_before
+            .then(|| projection(&before, &owned, false))
+            .transpose()?,
+        credential_changed: old_key != new_key,
+        headers_changed,
+    })
 }
 
 fn invalid(message: &str) -> AppError {

@@ -15,7 +15,7 @@ mod env_snapshot;
 pub(crate) mod existing;
 #[cfg(test)]
 mod ownership_tests;
-mod provider_registry;
+pub(crate) mod provider_registry;
 mod registry_schema;
 #[cfg(test)]
 pub(crate) use provider_registry::import_at as import_catalog_at_for_test;
@@ -176,6 +176,8 @@ pub fn preview(
         ],
         supported,
         blocker: (writable && !compatible).then_some(DeploymentBlocker::ModelToolCallingRequired),
+        diff: None,
+        overwrite_required: false,
         requires_restart: true,
     }
 }
@@ -567,6 +569,10 @@ fn verify_current_owner(
 }
 
 pub(crate) fn notify_environment() -> Option<String> {
+    #[cfg(test)]
+    if provider_registry::test_active() {
+        return None;
+    }
     #[cfg(feature = "local-e2e")]
     if crate::test_support::active() {
         return None;
@@ -903,6 +909,8 @@ mod tests {
             models,
             secret_ref: "connection:one".to_string(),
             has_secret: true,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

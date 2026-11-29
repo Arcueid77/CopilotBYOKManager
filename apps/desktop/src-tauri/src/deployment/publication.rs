@@ -1,9 +1,10 @@
 //! Current public configuration. Observations never grant write authority or
 //! claim model selection, authentication, or a successful provider request.
-use crate::domain::{ClientKind, ClientTarget, Connection};
+use super::{ownership, projection::Projection};
+use crate::domain::{ClientKind, ClientTarget, Connection, CredentialObservation, CredentialState};
 use crate::{adapters, error::AppResult};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,6 +15,36 @@ pub struct ConfiguredSource {
     pub model_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_deletion_id: Option<String>,
+    #[serde(default)]
+    pub sync_state: SyncState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_comparison: Option<LegacyComparison>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_observed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_sync_phase: Option<crate::app_sync::Phase>,
+    #[serde(skip)]
+    structure: Option<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncState {
+    Current,
+    NeedsUpdate,
+    LocallyModified,
+    #[default]
+    Unknown,
+}
+
+/// A direct comparison with saved settings when there is no three-way baseline.
+/// This never verifies a credential value or establishes publication ownership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LegacyComparison {
+    MatchesSaved,
+    DiffersFromSaved,
+    SavedSettingsChanged,
 }
 
 impl ConfiguredSource {
@@ -36,7 +67,25 @@ impl ConfiguredSource {
                 .map(str::to_owned),
             model_count: model_count as u32,
             manual_deletion_id: None,
+            sync_state: SyncState::Unknown,
+            legacy_comparison: None,
+            not_observed: false,
+            app_sync_phase: None,
+            structure: None,
         })
+    }
+
+    pub(crate) fn unobserved(connection: &Connection) -> AppResult<Self> {
+        let mut source = Self::new(&connection.name, Some(&connection.id), 0)?;
+        source.not_observed = true;
+        Ok(source)
+    }
+
+    pub(crate) fn set_structure(&mut self, owner: &str, structure: AppResult<Projection>) {
+        self.structure = structure
+            .and_then(|p| p.fingerprint())
+            .ok()
+            .map(|fp| (owner.into(), fp));
     }
 }
 
@@ -52,6 +101,7 @@ pub enum ConfigurationState {
 #[serde(rename_all = "camelCase")]
 pub enum ConfigurationIssue {
     ClientRunning,
+    UnsafePermissions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +112,9 @@ pub struct ClientConfiguration {
     pub sources: Vec<ConfiguredSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<ConfigurationIssue>,
+    /// A catalog can be readable while publication to the same target is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_blocker: Option<crate::domain::DeploymentBlocker>,
 }
 
 pub fn selection_notice(kind: ClientKind) -> &'static str {
@@ -77,10 +130,148 @@ pub fn selection_notice(kind: ClientKind) -> &'static str {
     }
 }
 
-pub fn observe(
+pub(crate) struct SyncCatalog<'a> {
+    pub connections: &'a [Connection],
+    pub owner: &'a str,
+    pub proofs: &'a [ownership::TargetOwnership],
+    pub credentials: &'a BTreeMap<String, CredentialObservation>,
+}
+
+impl SyncCatalog<'_> {
+    pub(crate) fn connection(&self, id: &str) -> Option<&Connection> {
+        self.connections.iter().find(|c| c.id == id)
+    }
+
+    fn unobserved_target(&self, target: &ClientTarget) -> Vec<ConfiguredSource> {
+        self.proofs
+            .iter()
+            .filter(|proof| {
+                proof.target_id == target.id
+                    && proof.target_kind == target.kind
+                    && proof.owner_id == self.owner
+            })
+            .filter_map(|proof| {
+                ConfiguredSource::unobserved(self.connection(&proof.connection_id)?).ok()
+            })
+            .collect()
+    }
+
+    pub(crate) fn compare(
+        &self,
+        connection: &Connection,
+        proof: &ownership::TargetOwnership,
+        live: Option<&str>,
+        desired: Option<&str>,
+    ) -> (SyncState, Option<LegacyComparison>) {
+        let Some(desired) = desired else {
+            return (SyncState::Unknown, None);
+        };
+        if self
+            .credentials
+            .get(&connection.id)
+            .is_some_and(|c| c.state == CredentialState::Unavailable)
+        {
+            return (SyncState::Unknown, None);
+        }
+        let (Some(baseline), Some(secret_revision)) = (
+            proof.structure_fingerprint.as_deref(),
+            proof.secret_revision,
+        ) else {
+            let comparison = live.map(|live| {
+                if live != desired {
+                    LegacyComparison::DiffersFromSaved
+                } else if connection.updated_at > proof.deployed_at
+                    && (connection.secret_revision > proof.secret_revision.unwrap_or_default()
+                        || connection.header_revision > proof.header_revision.unwrap_or_default())
+                {
+                    LegacyComparison::SavedSettingsChanged
+                } else {
+                    LegacyComparison::MatchesSaved
+                }
+            });
+            return (SyncState::Unknown, comparison);
+        };
+        let state = if live == Some(desired) {
+            if connection.secret_revision == secret_revision
+                && connection.header_revision == proof.header_revision.unwrap_or_default()
+            {
+                SyncState::Current
+            } else {
+                SyncState::NeedsUpdate
+            }
+        } else if live == Some(baseline) {
+            SyncState::NeedsUpdate
+        } else {
+            SyncState::LocallyModified
+        };
+        (state, None)
+    }
+
+    fn reconcile_json(
+        &self,
+        kind: ClientKind,
+        resource_id: &str,
+        sources: &mut Vec<ConfiguredSource>,
+    ) {
+        let mut seen = HashSet::new();
+        for proof in self.proofs.iter().filter(|p| {
+            p.target_kind == kind
+                && p.owner_id == self.owner
+                && p.resource_id == resource_id
+                && seen.insert(&p.connection_id)
+        }) {
+            let Some(connection) = self.connection(&proof.connection_id) else {
+                continue;
+            };
+            let desired = match kind {
+                ClientKind::VsCodeCopilot => adapters::vscode::desired_structure(connection),
+                ClientKind::JetBrainsCopilot => {
+                    adapters::jetbrains::byok::desired_structure(connection, self.owner)
+                }
+                ClientKind::CopilotCli => {
+                    adapters::copilot_cli::provider_registry::desired_structure(
+                        connection, self.owner,
+                    )
+                }
+                ClientKind::GithubCopilotApp => unreachable!(),
+            }
+            .ok();
+            let mut matches = sources
+                .iter_mut()
+                .filter(|source| source.connection_id.as_deref() == Some(&connection.id));
+            if let Some(source) = matches.next() {
+                if matches.next().is_none() {
+                    if let Some((_, fp)) = source
+                        .structure
+                        .take()
+                        .filter(|(owner, _)| owner == self.owner)
+                    {
+                        (source.sync_state, source.legacy_comparison) =
+                            self.compare(connection, proof, Some(&fp), desired.as_deref());
+                    }
+                }
+            } else if let Ok(mut source) = ConfiguredSource::unobserved(connection) {
+                (source.sync_state, source.legacy_comparison) =
+                    self.compare(connection, proof, None, desired.as_deref());
+                sources.push(source);
+            }
+        }
+        for source in sources.iter_mut() {
+            source.structure = None;
+            if source
+                .connection_id
+                .as_deref()
+                .is_some_and(|id| self.connection(id).is_none())
+            {
+                source.connection_id = None;
+            }
+        }
+    }
+}
+
+pub(crate) fn observe(
     targets: &[ClientTarget],
-    connections: &[Connection],
-    owner: &str,
+    catalog: &SyncCatalog<'_>,
 ) -> Vec<ClientConfiguration> {
     // Read shared catalogs once. Audit/ownership fingerprints are not current state.
     let mut catalogs: HashMap<(ClientKind, String), AppResult<Vec<ConfiguredSource>>> =
@@ -93,8 +284,10 @@ pub fn observe(
                 state: ConfigurationState::Unsupported,
                 sources: Vec::new(),
                 issue: None,
+                write_blocker: None,
             };
             if !target.detected || !target.supports_write {
+                result.sources = catalog.unobserved_target(target);
                 return result;
             }
             let path = match target.kind {
@@ -109,30 +302,44 @@ pub fn observe(
             if let Some(path) = path {
                 let sources = catalogs
                     .entry((target.kind, path.clone()))
-                    .or_insert_with(|| match target.kind {
-                        ClientKind::VsCodeCopilot => {
-                            adapters::vscode::observe_current(Path::new(&path))
-                        }
-                        ClientKind::JetBrainsCopilot => {
-                            adapters::jetbrains::byok::observe_current(Path::new(&path))
-                        }
-                        ClientKind::CopilotCli => {
-                            adapters::copilot_cli::observe_current(connections, owner)
-                        }
-                        ClientKind::GithubCopilotApp => unreachable!(),
+                    .or_insert_with(|| {
+                        let (resource, mut sources) = match target.kind {
+                            ClientKind::VsCodeCopilot | ClientKind::JetBrainsCopilot => {
+                                let path = Path::new(&path);
+                                let resource = crate::transaction::Resource::File(
+                                    crate::safe_io::resource_path(path)?,
+                                );
+                                let sources = if target.kind == ClientKind::VsCodeCopilot {
+                                    adapters::vscode::observe_current(path)?
+                                } else {
+                                    adapters::jetbrains::byok::observe_current(path)?
+                                };
+                                (resource, sources)
+                            }
+                            ClientKind::CopilotCli => (
+                                adapters::copilot_cli::provider_registry::resource()?,
+                                adapters::copilot_cli::observe_current(
+                                    catalog.connections,
+                                    catalog.owner,
+                                )?,
+                            ),
+                            ClientKind::GithubCopilotApp => unreachable!(),
+                        };
+                        catalog.reconcile_json(
+                            target.kind,
+                            &ownership::resource_id(&resource),
+                            &mut sources,
+                        );
+                        Ok(sources)
                     });
                 if let Ok(sources) = sources {
                     result.sources = sources.clone();
-                    for source in &mut result.sources {
-                        if !connections.iter().any(|connection| {
-                            source.connection_id.as_deref() == Some(connection.id.as_str())
-                        }) {
-                            source.connection_id = None;
-                        }
-                    }
                     result.state = ConfigurationState::Available;
-                } else if matches!(sources, Err(crate::error::AppError::Unsupported(_))) {
-                    result.state = ConfigurationState::Unsupported;
+                } else {
+                    result.sources = catalog.unobserved_target(target);
+                    if matches!(sources, Err(crate::error::AppError::Unsupported(_))) {
+                        result.state = ConfigurationState::Unsupported;
+                    }
                 }
             }
             result

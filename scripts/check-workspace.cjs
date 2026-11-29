@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
+const {checkProviderUpdates}=require('../apps/desktop/web/tests/provider-updates.browser.cjs');
 const {chromium}=require(process.env.COPILOT_BYOK_MANAGER_PLAYWRIGHT||'playwright');
 const root=path.resolve(__dirname,'../apps/desktop/web');
 const outputPrefix=path.resolve(process.env.COPILOT_BYOK_MANAGER_CAPTURE_DIR||'target/workspace-review');
@@ -152,6 +153,7 @@ function fixture(){
         if(window.__fixture.appRunning)Object.assign(app,{supported:false,blocker:'clientRunning',description:'Quit Copilot App and preview again'});
         else {
           plan.appScopeConfirmation=!sync.selectedConnectionIds.includes(connection.id);
+          if(window.__fixture.readSharedApp)plan.appStorageProtection='databaseFilesAndInheritance';
           const catalog=state.clientConfigurations.find(config=>config.targetId===app.targetId);
           plan.appRecreatesProvider=sync.ownedConnectionIds.includes(connection.id)&&!catalog?.sources.some(source=>source.connectionId===connection.id);
         }
@@ -162,8 +164,10 @@ function fixture(){
     if(command==='apply_deployment_plan'){
       const plan=plans.get(args.planId);plans.delete(args.planId);if(!plan||!args.confirmed)throw Error('One-shot plan unavailable');
       if(plan.appScopeConfirmation)assertFixture(args.appScopeConfirmed);
+      if(plan.appStorageProtection)assertFixture(args.appStorageProtectionConfirmed===true);
       if(plan.appRecreatesProvider)assertFixture(args.appRecreationConfirmed===true);
       if(window.__fixture.failApply)throw Error('Synthetic write failure');
+      if(plan.appStorageProtection)window.__fixture.readSharedApp=false;
       if(plan.appScopeConfirmation)sync.selectedConnectionIds.push(plan.connectionId);
       const records=plan.operations.map(op=>({id:'record-'+(++counter),planId:plan.id,connectionId:plan.connectionId,targetId:op.targetId,targetKind:op.targetKind,status:op.supported?'applied':'skipped',blocker:op.blocker,createdAt:new Date().toISOString()}));
       state.deployments.unshift(...records);
@@ -332,12 +336,19 @@ async function main(){
         client.supportsWrite=true;
         let config=window.__fixture.state.clientConfigurations.find(c=>c.targetId===client.id);
         if(!config){config={targetId:client.id,state:'available',sources:[]};window.__fixture.state.clientConfigurations.push(config);}
-        config.state='available';config.sources=[{connectionId:'north',name:'Northstar',modelCount:2}];
+        const status=client.kind==='github-copilot-app' ? {syncState:'current',appSyncPhase:'syncedConfiguration'} : {syncState:'unknown',legacyComparison:'matchesSaved'};
+        config.state='available';config.sources=[{connectionId:'north',name:'Northstar',modelCount:2,...status}];
       }
     });
     await page.locator('#refresh-button').click();await visit('overview');
     assert.deepEqual(await page.locator('.status-row .app-identity strong').allTextContents(),['GitHub Copilot · VS Code','GitHub Copilot · CLI','GitHub Copilot · App','GitHub Copilot · JetBrains']);
     assert.deepEqual(await page.locator('.status-row > .status-pill').allTextContents(),['已配置','已配置','已配置','已配置']);
+    assert.equal(await page.locator('.status-row .sync-status').count(),0);
+    await visit('clients');
+    assert.deepEqual(await page.locator('.app-config-main > .status-pill').allTextContents(),['已配置','已配置','已配置','已配置']);
+    assert.equal(await page.locator('.app-config-main .sync-status').count(),0);
+    assert.equal((await appGroup.locator('.current-source').innerText()).trim(),'Northstar · 2 个模型');
+    await visit('overview');
     await page.evaluate(()=>{window.__fixture.state.clientConfigurations.find(c=>c.targetId==='app').state='unavailable';});
     await page.locator('#refresh-button').click();await page.waitForFunction(()=>document.querySelectorAll('.status-row > .status-pill.unavailable').length===1);
     await page.evaluate(()=>{window.__fixture.state.clientConfigurations.find(c=>c.targetId==='app').state='available';});
@@ -570,6 +581,47 @@ async function main(){
     assert.match(await history.innerText(),/GitHub Copilot · JetBrains/);
     assert.doesNotMatch(await history.innerText(),/retired-profile-fixture/);
     results.push('Latest operation and history keep a canonical name and the same per-target reason');
+    for (const enabled of [false, true]) {
+      await page.evaluate(enabled => {
+        const {state,sync} = window.__fixture;
+        window.__fixture.readSharedApp = true;
+        Object.assign(sync, { enabled, selectedConnectionIds: [], ownedConnectionIds: [] });
+        Object.assign(state.clients.find(client => client.id === 'app'), { detected: true, supportsWrite: enabled, status: enabled ? 'available' : 'read-only' });
+        Object.assign(state.clientConfigurations.find(target => target.targetId === 'app'), {
+          state: 'available', writeBlocker: undefined,
+          sources: [{ connectionId: null, name: 'Shared catalog fixture', modelCount: 2 }],
+        });
+      }, enabled);
+      await page.locator('#refresh-button').click();
+      await visit('overview');
+      const row = page.locator('[data-roster-app="copilot-app"]');
+      await row.getByText('Shared catalog fixture', { exact: true }).waitFor();
+      assert.equal(await row.locator(':scope > .status-pill').innerText(), '已配置');
+      assert.match(await row.innerText(), /2 个模型/);
+      assert.equal(await row.getByText('同步受文件权限限制', { exact: true }).count(), 0);
+      await visit('clients');
+      const toggle = page.locator('[data-app-group="copilot-app"] [data-action="toggle-app-group"]');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      await page.locator('.client-card[data-client-id="app"] [data-action="manage-existing-providers"]').click();
+      await page.getByRole('dialog').getByText('Shared catalog fixture', { exact: true }).waitFor();
+      assert.equal(await page.locator('[data-existing-delete]').count(), 0);
+      await page.locator('.modal-header [data-modal-close]').click();
+      if (enabled) {
+        const calls = () => page.evaluate(() => window.__fixture.calls.filter(name => name === 'apply_deployment_plan').length);
+        const before = await calls();
+        await appGroup.locator('[data-action="publish-family"]').click();
+        await page.locator('[data-app-storage-protection]').waitFor();
+        assert.equal(await page.locator('[name="deployment-target"][value="app"]').isChecked(), true);
+        assert.equal(await calls(), before);
+        await page.getByRole('button', { name: '确认发布', exact: true }).click();
+        await page.locator('.modal').waitFor({state:'detached'});
+        assert.equal(await calls(), before + 1);
+        assert.equal(await page.evaluate(() => window.__fixture.readSharedApp), false);
+      }
+    }
+    results.push('Shared-readable App catalogs show actual providers and use the normal confirmed publication for storage protection');
+    await checkProviderUpdates(browser, origin, errors);
+    results.push('Provider changes: default pending selection, overwrite confirmation, skipped result and single-target retry');
     assert.deepEqual(errors,[]);
     fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({passed:true,results,errors},null,2));
     console.log(JSON.stringify({output,passed:true,cases:results}));

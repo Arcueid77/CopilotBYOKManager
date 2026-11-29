@@ -19,14 +19,17 @@
         discard(plan);
         plan = null;
       },
-      async preview(connectionId, targetIds) {
+      async preview(connectionId, targetIds, excludedTargetIds = []) {
         if (busy) throw new Error(tr("A deployment request is already in progress"));
         discard(plan);
         plan = null;
         const request = ++generation;
         busy = true;
         try {
-          const result = await invoke("preview_deployment", { connectionId, targetIds });
+          const result = await invoke("preview_deployment", {
+            connectionId, targetIds,
+            ...(excludedTargetIds.length ? { excludedTargetIds } : {}),
+          });
           if (request === generation) plan = result;
           else discard(result);
           return plan;
@@ -50,7 +53,9 @@
             planId, confirmed: true,
             ...(options.appModelReferencesResolved === true ? { appModelReferencesResolved: true } : {}),
             ...(options.appScopeConfirmed === true ? { appScopeConfirmed: true } : {}),
+            ...(options.appStorageProtectionConfirmed === true ? { appStorageProtectionConfirmed: true } : {}),
             ...(options.appRecreationConfirmed === true ? { appRecreationConfirmed: true } : {}),
+            ...(options.overwriteLocallyModified === true ? { overwriteLocallyModified: true } : {}),
           });
         } finally {
           busy = false;

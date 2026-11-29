@@ -385,6 +385,7 @@ pub(crate) fn synchronize(state: &ManagedState, connection_id: &str) -> AppResul
         .app_sync
         .approval(&connection, false)?
         .ok_or(AppError::PlanUnavailable)?;
+    approval.target.check_background_storage()?;
     let (secret, context) = {
         let store = state.store()?;
         store.ensure_writable()?;
@@ -443,29 +444,17 @@ pub(crate) fn review_publication_approval(
     state: &ManagedState,
     connection: &Connection,
     plan: &mut DeploymentPlan,
+    secret: Option<&str>,
 ) -> AppResult<Option<Approval>> {
-    use crate::domain::DeploymentBlocker;
     match approval_for_plan(state, connection, plan, true) {
         Ok(approval) => Ok(approval),
         Err(error) => {
-            let blocker = match error {
-                AppError::AppRunning | AppError::AppExitUnverified => {
-                    DeploymentBlocker::ClientRunning
-                }
-                AppError::UnsafeAppPermissions => DeploymentBlocker::UnsafeClientPermissions,
-                AppError::AppCompatibility(_) => DeploymentBlocker::UnsupportedClientFormat,
-                _ => return Err(error),
-            };
             for operation in plan
                 .operations
                 .iter_mut()
-                .filter(|operation| operation.target_kind == ClientKind::GithubCopilotApp)
+                .filter(|op| op.supported && op.target_kind == ClientKind::GithubCopilotApp)
             {
-                operation.supported = false;
-                operation.blocker = Some(blocker);
-                operation.requires_restart = false;
-                operation.description = crate::redact::redact_text(&error.to_string());
-                operation.changes.clear();
+                crate::deployment::block(operation, &error, secret);
             }
             Ok(None)
         }

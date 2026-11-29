@@ -173,6 +173,8 @@ pub fn preview(connection: &Connection, target: &ClientTarget) -> DeploymentOper
         changes,
         supported: target.detected && target.supports_write,
         blocker: None,
+        diff: None,
+        overwrite_required: false,
         requires_restart: false,
     }
 }
@@ -262,14 +264,21 @@ pub(crate) fn prepare_owned(
         ownership::verify_binding(proofs, owner_id, &connection.id, &resource_id)?;
     }
     let mut desired = groups.clone();
-    desired.retain(|group| !is_owned_group(group, &connection.id));
     let projection = if !revoke && connection.default_model().is_some() {
         let mut group = render_group(connection, secret);
         group[OWNER_ID_FIELD] = json!(owner_id);
-        let fingerprint = crate::fingerprint::json("vscode-owned-group-v1", &group)?;
-        desired.push(group);
+        let fingerprint = group_claim(&group, true)?;
+        if let Some(existing) = desired
+            .iter_mut()
+            .find(|g| is_owned_group(g, &connection.id))
+        {
+            *existing = group;
+        } else {
+            desired.push(group);
+        }
         Some(fingerprint)
     } else {
+        desired.retain(|group| !is_owned_group(group, &connection.id));
         None
     };
     let after = if desired == groups {
@@ -285,6 +294,115 @@ pub(crate) fn prepare_owned(
         return Err(AppError::PlanChanged);
     }
     Ok((write, projection))
+}
+
+fn group_claim(group: &Value, canonical: bool) -> AppResult<String> {
+    crate::deployment::projection::json_claim("vscode-owned-group-v1", group, canonical)
+}
+
+fn structure(group: &Value) -> AppResult<crate::deployment::projection::Projection> {
+    use crate::deployment::projection::{fields, header_names, scalar, Model, Projection};
+    let mut projection = Projection {
+        name: scalar(&group["name"]),
+        endpoint: scalar(&group["url"]),
+        protocol: scalar(&group["apiType"]),
+        headers: header_names(&group["requestHeaders"]),
+        key_present: group["apiKey"].as_str().is_some_and(|key| !key.is_empty()),
+        ..Default::default()
+    };
+    for model in group["models"]
+        .as_array()
+        .ok_or_else(crate::deployment::ownership::conflict)?
+    {
+        projection.add_model(
+            model["id"].as_str().unwrap_or_default(),
+            Model {
+                endpoint: scalar(&model["url"]),
+                protocol: scalar(&model["apiType"]),
+                settings: json!((
+                    fields(
+                        model,
+                        &[
+                            "name",
+                            "toolCalling",
+                            "vision",
+                            "thinking",
+                            "contextWindow",
+                            "maxOutputTokens"
+                        ]
+                    ),
+                    header_names(&model["requestHeaders"])
+                )),
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(projection)
+}
+
+pub(crate) fn desired_structure(connection: &Connection) -> AppResult<String> {
+    let key = connection
+        .has_secret
+        .then_some(crate::deployment::projection::KEY_PRESENT);
+    structure(&render_group(connection, key))?.fingerprint()
+}
+
+pub(crate) fn publication_change(
+    write: &crate::transaction::PreparedWrite,
+    path: &Path,
+    connection: &Connection,
+) -> AppResult<crate::deployment::projection::Change> {
+    use crate::deployment::projection::header_settings;
+    let read = |bytes: Option<&[u8]>| -> AppResult<Option<Value>> {
+        let groups = bytes
+            .map(|b| parse_groups(path, b))
+            .transpose()?
+            .unwrap_or_default();
+        Ok(groups
+            .into_iter()
+            .find(|g| is_owned_group(g, &connection.id)))
+    };
+    let before = read(write.before.as_deref())?;
+    let after = read(write.after.as_deref())?;
+    let credential = |group: &Option<Value>| {
+        group
+            .as_ref()
+            .and_then(|g| g["apiKey"].as_str())
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned)
+    };
+    let old_key = credential(&before);
+    let new_key = credential(&after);
+    let headers_changed = match (&before, &after) {
+        (Some(before), Some(after)) => {
+            let differs = |before: &Value, after: &Value| {
+                header_settings(&before["requestHeaders"], old_key.as_deref())
+                    != header_settings(&after["requestHeaders"], new_key.as_deref())
+            };
+            differs(before, after)
+                || before["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|old| {
+                        after["models"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|new| old["id"] == new["id"])
+                            .is_some_and(|new| differs(old, new))
+                    })
+        }
+        _ => false,
+    };
+    Ok(crate::deployment::projection::Change {
+        before: before.as_ref().map(structure).transpose()?,
+        after: after.as_ref().map(structure).transpose()?,
+        before_claim: before.as_ref().map(|g| group_claim(g, true)).transpose()?,
+        legacy_before_claim: before.as_ref().map(|g| group_claim(g, false)).transpose()?,
+        credential_changed: old_key != new_key,
+        headers_changed,
+    })
 }
 
 pub(crate) fn original_backup(
@@ -325,11 +443,17 @@ pub(crate) fn observe_current(
             .unwrap_or("Custom Endpoint");
         let name =
             crate::redact::redact_with_secret(name, group.get("apiKey").and_then(Value::as_str));
-        sources.push(ConfiguredSource::new(
+        let mut source = ConfiguredSource::new(
             &name,
             group.get(CONNECTION_ID_FIELD).and_then(Value::as_str),
             models.len(),
-        )?);
+        )?;
+        if group.get(MANAGED_MARKER).and_then(Value::as_bool) == Some(true) {
+            if let Some(owner) = group.get(OWNER_ID_FIELD).and_then(Value::as_str) {
+                source.set_structure(owner, structure(&group));
+            }
+        }
+        sources.push(source);
     }
     Ok(sources)
 }
@@ -667,6 +791,8 @@ mod tests {
             models,
             secret_ref: "connection:openrouter".to_string(),
             has_secret: true,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

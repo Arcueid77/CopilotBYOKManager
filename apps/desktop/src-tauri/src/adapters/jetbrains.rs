@@ -403,6 +403,8 @@ pub fn preview(connection: &Connection, target: &ClientTarget) -> DeploymentOper
         } else {
             None
         },
+        diff: None,
+        overwrite_required: false,
         requires_restart: supported,
     }
 }

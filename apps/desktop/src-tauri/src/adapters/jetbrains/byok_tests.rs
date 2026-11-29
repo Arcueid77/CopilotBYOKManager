@@ -28,6 +28,9 @@ fn proof(write: &transaction::PreparedWrite, projection: String) -> TargetOwners
         target_kind: ClientKind::JetBrainsCopilot,
         resource_id: ownership::resource_id(&write.resource),
         projection_fingerprint: projection,
+        structure_fingerprint: None,
+        secret_revision: None,
+        header_revision: None,
         target_fingerprint: "a".repeat(64),
         deployed_at: chrono::Utc::now(),
     }

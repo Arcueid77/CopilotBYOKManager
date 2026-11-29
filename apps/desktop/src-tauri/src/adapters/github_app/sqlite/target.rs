@@ -35,6 +35,19 @@ pub(crate) struct TargetGuard {
     _executable: Option<File>,
 }
 
+pub(super) struct CatalogSnapshot {
+    pub target: Target,
+    pub db: rusqlite::Connection,
+    pub access: super::security::StorageAccess,
+    _guard: TargetGuard,
+}
+
+#[derive(Clone, Copy)]
+enum Inspection {
+    Publication,
+    Catalog { deletion_selectors: bool },
+}
+
 fn digest(file: &mut File) -> AppResult<String> {
     use sha2::{Digest, Sha256};
     file.seek(SeekFrom::Start(0)).map_err(|_| Issue::Identity)?;
@@ -115,21 +128,86 @@ fn fresh_override() -> AppResult<bool> {
 }
 
 pub fn review() -> AppResult<Target> {
+    Ok(inspect_installation(Inspection::Publication)?.target)
+}
+
+pub(super) fn open_catalog(
+    _fixture: Option<&Target>,
+    deletion_selectors: bool,
+) -> AppResult<CatalogSnapshot> {
+    #[cfg(test)]
+    {
+        // Unit tests may only discover a fixture in their temporary user directory.
+        let target = _fixture
+            .filter(|t| {
+                t.binary.as_os_str().is_empty()
+                    && std::fs::canonicalize(std::env::temp_dir())
+                        .is_ok_and(|root| t.database.starts_with(root))
+            })
+            .ok_or(Issue::NotInstalled)?;
+        ensure_closed(&target.binary)?;
+        inspect_database(
+            target.database.clone(),
+            target.binary.clone(),
+            target.version.clone(),
+            None,
+            Inspection::Catalog { deletion_selectors },
+        )
+    }
+    #[cfg(not(test))]
+    inspect_installation(Inspection::Catalog { deletion_selectors })
+}
+
+fn inspect_installation(purpose: Inspection) -> AppResult<CatalogSnapshot> {
     let binary = installation()?;
     ensure_closed(&binary)?;
-    let (version, mut executable) = build::verify(&binary)?;
+    let (version, executable) = build::verify(&binary)?;
     let database = crate::safe_io::resource_path(&database_path()?)?;
-    let guard = super::security::open_guard(&database)?;
+    inspect_database(database, binary, version, Some(executable), purpose)
+}
+
+fn inspect_database(
+    database: PathBuf,
+    binary: PathBuf,
+    version: String,
+    mut executable: Option<File>,
+    purpose: Inspection,
+) -> AppResult<CatalogSnapshot> {
+    // A metadata-only inventory needs the verified publisher/product and schema.
+    // Only plans or actionable deletion selectors need the exact executable hash.
+    // Hash before pinning the database against writers for a catalog read.
+    let build_sha256 = match purpose {
+        Inspection::Publication
+        | Inspection::Catalog {
+            deletion_selectors: true,
+        } => executable.as_mut().map(digest).transpose()?,
+        Inspection::Catalog {
+            deletion_selectors: false,
+        } => None,
+    };
+    let (guard, access) = match purpose {
+        Inspection::Publication => super::security::review_access(&database)?,
+        Inspection::Catalog { .. } => super::security::catalog_guard(&database)?,
+    };
     let db = super::open_readonly(&database)?;
     let schema = super::schema::inspect(&db)?;
-    Ok(Target {
+    let target = Target {
         database,
         binary,
         version,
-        build_sha256: Some(digest(&mut executable)?),
+        build_sha256,
         identity: super::security::identity(&guard)?,
         schema: schema.fingerprint,
         format: schema.format,
+    };
+    Ok(CatalogSnapshot {
+        target,
+        db,
+        access,
+        _guard: TargetGuard {
+            _database: guard,
+            _executable: executable,
+        },
     })
 }
 
@@ -156,7 +234,7 @@ impl Target {
     pub(crate) fn refreshed(&self) -> AppResult<Self> {
         #[cfg(test)]
         if self.binary.as_os_str().is_empty() {
-            self.verify()?;
+            self.verify_for_review()?;
             let fresh = fixture(&self.database)?;
             return self.accept_refresh(fresh);
         }
@@ -171,6 +249,26 @@ impl Target {
     }
 
     pub(crate) fn verify(&self) -> AppResult<TargetGuard> {
+        self.verify_with(super::security::open_guard)
+    }
+
+    pub(crate) fn check_background_storage(&self) -> AppResult<()> {
+        match super::security::open_guard(&self.database) {
+            Err(AppError::UnsafeAppPermissions)
+                if super::security::review_protection(&self.database)
+                    .is_ok_and(|plan| plan.is_some()) =>
+            {
+                Err(AppError::AppStorageReview)
+            }
+            other => other.map(drop),
+        }
+    }
+
+    pub(super) fn verify_for_review(&self) -> AppResult<TargetGuard> {
+        self.verify_with(super::security::review_guard)
+    }
+
+    fn verify_with(&self, guard: fn(&Path) -> AppResult<File>) -> AppResult<TargetGuard> {
         if !supported_version(&self.version) {
             return Err(Issue::Version.into());
         }
@@ -180,7 +278,7 @@ impl Target {
                 .is_ok_and(|root| self.database.starts_with(root))
         {
             ensure_closed(&self.binary)?;
-            let file = super::security::open_guard(&self.database)?;
+            let file = guard(&self.database)?;
             if super::security::identity(&file)? != self.identity {
                 return Err(AppError::PlanChanged);
             }
@@ -201,7 +299,7 @@ impl Target {
             return Err(AppError::PlanChanged);
         }
         ensure_closed(&self.binary)?;
-        let file = super::security::open_guard(&self.database)?;
+        let file = guard(&self.database)?;
         if super::security::identity(&file)? != self.identity {
             return Err(AppError::PlanChanged);
         }
@@ -215,7 +313,7 @@ impl Target {
 #[cfg(test)]
 pub(crate) fn fixture(database: &Path) -> AppResult<Target> {
     let database = crate::safe_io::resource_path(database)?;
-    let guard = super::security::open_guard(&database)?;
+    let guard = super::security::review_guard(&database)?;
     let db = super::open_readonly(&database)?;
     let schema = super::schema::inspect(&db)?;
     Ok(Target {

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Arcueid77/CopilotBYOKManager/actions/workflows/ci.yml"><img src="https://github.com/Arcueid77/CopilotBYOKManager/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-v0.2%20candidate-purple" alt="v0.2 候选版">
+  <img src="https://img.shields.io/badge/status-v0.3%20candidate-purple" alt="v0.3 候选版">
   <img src="https://img.shields.io/badge/interface-English%20%7C%20简体中文-blue" alt="中英文界面">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT 许可证"></a>
 </p>
@@ -23,7 +23,7 @@
   社区友链：<a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.2.6** — [下载 Windows 和 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases)。
+> **v0.3.0** 支持预览供应商变更、批量更新和单目标重试。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.3.0)。
 
 ![总览：四页界面示例，使用模拟数据](docs/images/overview-zh-CN.png)
 

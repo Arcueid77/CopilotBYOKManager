@@ -77,6 +77,53 @@ impl Projection {
         value.validate()?;
         Ok(value)
     }
+    pub(super) fn setting_fields(
+        &self,
+    ) -> AppResult<(serde_json::Value, BTreeMap<String, String>)> {
+        let settings: serde_json::Value =
+            serde_json::from_str(&self.provider.settings).map_err(|_| invalid())?;
+        let headers = settings["headersJson"].as_str().ok_or_else(invalid)?;
+        let headers = serde_json::from_str(headers).map_err(|_| invalid())?;
+        Ok((settings, headers))
+    }
+
+    pub(super) fn structure(&self) -> AppResult<crate::deployment::projection::Projection> {
+        use crate::deployment::projection::{fields, scalar, Model, Projection};
+        use serde_json::json;
+        let (settings, headers) = self.setting_fields()?;
+        let mut structure = Projection {
+            name: json!(self.provider.name),
+            endpoint: scalar(&settings["baseUrl"]),
+            protocol: scalar(&settings["wireApi"]),
+            settings: fields(&settings, &["authKind"]),
+            headers: headers
+                .keys()
+                .map(|name| name.to_ascii_lowercase())
+                .collect(),
+            key_present: headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("authorization") && !value.is_empty()
+            }),
+            ..Default::default()
+        };
+        for model in &self.models {
+            structure.add_model(
+                &model.model,
+                Model {
+                    protocol: json!(model.api),
+                    settings: json!((
+                        &model.wire,
+                        &model.name,
+                        model.prompt,
+                        model.output,
+                        &model.efforts,
+                        model.vision
+                    )),
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok(structure)
+    }
     fn validate(&self) -> AppResult<()> {
         if !valid_provider_id(&self.provider.id)
             || self.provider.name.len() > 512
@@ -150,6 +197,23 @@ pub(super) fn foreign_models(db: &Connection, id: &str) -> AppResult<i64> {
 }
 
 pub(super) fn read(db: &Connection, id: &str, format: Format) -> AppResult<Option<Projection>> {
+    read_projection(db, id, format, false)
+}
+
+pub(super) fn read_for_catalog(
+    db: &Connection,
+    id: &str,
+    format: Format,
+) -> AppResult<Option<Projection>> {
+    read_projection(db, id, format, true)
+}
+
+fn read_projection(
+    db: &Connection,
+    id: &str,
+    format: Format,
+    catalog: bool,
+) -> AppResult<Option<Projection>> {
     if !valid_provider_id(id) {
         return Err(invalid());
     }
@@ -167,10 +231,15 @@ pub(super) fn read(db: &Connection, id: &str, format: Format) -> AppResult<Optio
     if linked {
         return Err(invalid());
     }
-    let provider = db.query_row("SELECT id,CASE WHEN length(CAST(name AS BLOB))<=512 THEN name END,type,CASE WHEN length(CAST(settings_json AS BLOB))<=65536 THEN settings_json END,CASE WHEN length(created_at)<=64 THEN created_at END,CASE WHEN length(updated_at)<=64 THEN updated_at END FROM model_providers WHERE id=?1",[id],|r|Ok(ProviderRow{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,settings:r.get(3)?,created:r.get(4)?,updated:r.get(5)?})).map_err(sql_error)?;
-    if format.has_legacy_columns() {
-        super::provider_settings::check_mirrors(db, &provider)?;
-    }
+    let provider = if catalog {
+        super::provider_settings::catalog_row(db, id, format)?
+    } else {
+        let provider = db.query_row("SELECT id,CASE WHEN length(CAST(name AS BLOB))<=512 THEN name END,type,CASE WHEN length(CAST(settings_json AS BLOB))<=65536 THEN settings_json END,CASE WHEN length(created_at)<=64 THEN created_at END,CASE WHEN length(updated_at)<=64 THEN updated_at END FROM model_providers WHERE id=?1",[id],|r|Ok(ProviderRow{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,settings:r.get(3)?,created:r.get(4)?,updated:r.get(5)?})).map_err(sql_error)?;
+        if format.has_legacy_columns() {
+            super::provider_settings::check_mirrors(db, &provider)?;
+        }
+        provider
+    };
     let prefix = format!("{id}-m-");
     let vision = match format {
         Format::V1

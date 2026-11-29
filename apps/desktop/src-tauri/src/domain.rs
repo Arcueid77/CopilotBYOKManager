@@ -122,8 +122,17 @@ pub struct Connection {
     pub secret_ref: String,
     #[serde(default)]
     pub has_secret: bool,
+    #[serde(default, skip_serializing_if = "is_zero_revision")]
+    pub secret_revision: u64,
+    /// Tracks saved header edits without hashing potentially sensitive values.
+    #[serde(default, skip_serializing_if = "is_zero_revision")]
+    pub header_revision: u64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+fn is_zero_revision(revision: &u64) -> bool {
+    *revision == 0
 }
 
 impl Connection {
@@ -286,7 +295,27 @@ pub struct DeploymentOperation {
     pub supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocker: Option<DeploymentBlocker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<DeploymentDiff>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overwrite_required: bool,
     pub requires_restart: bool,
+}
+
+/// Allowlisted preview summary. No client strings or credentials cross IPC here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploymentDiff {
+    pub provider_added: bool,
+    pub provider_removed: bool,
+    pub endpoint_changed: bool,
+    pub protocol_changed: bool,
+    pub name_changed: bool,
+    pub settings_changed: bool,
+    pub models_added: usize,
+    pub models_removed: usize,
+    pub models_changed: usize,
+    pub credential_changed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -298,6 +327,9 @@ pub enum DeploymentBlocker {
     ClientRunning,
     UnsafeClientPermissions,
     UnsupportedClientFormat,
+    ConfigurationConflict,
+    ConfigurationUnavailable,
+    NotSelected,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -316,7 +348,17 @@ pub struct DeploymentPlan {
     pub app_scope_confirmation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub app_recreates_provider: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_storage_protection: Option<AppStorageProtection>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AppStorageProtection {
+    DatabaseFiles,
+    DatabaseFilesAndInheritance,
+    ProtectDirectoryInheritance,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -506,6 +548,8 @@ mod tests {
             models,
             secret_ref: String::new(),
             has_secret: false,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

@@ -84,6 +84,10 @@ Synchronization materializes the selected Connection's manager-held provider key
 
 ## Safe database adapter
 
+An installed, compatible App exposes its current BYOK catalog on Overview and Apps with synchronization on or off. Read-only observation verifies the live database identity and binds providers to saved Connections through matching ownership records. If an owned provider is absent from a successfully read catalog, the Apps page offers **Republish**. An unreadable catalog shows an inspection error.
+
+On Windows, additional principals may list or traverse the parent directory. When read sharing extends to the database, sidecars or newly created files, the normal publication preview includes the permission change. Confirmation restricts the database and its journals to private content access and, when necessary, restricts file inheritance in the database directory. Other existing files and subdirectories keep their ACLs. For an inherited sharing rule, the directory may need a protected DACL. The review binds the identity and ACL of every affected object. Publication rechecks the resulting protection before writing a provider key. The tighter permissions persist across rollback of provider rows. Background sync and dashboard observation never change ACLs. Additional mutation, deletion or ACL-management rights block publication.
+
 - Open only an existing, verified regular database under the selected App root; reject symlinks/reparse points, unsafe ownership/permissions, malformed or oversized inputs, missing dependencies and unknown schema. Do not initialize, migrate or repair App-owned schema.
 - Pin allowlisted tables, columns, constraints and supported protocol mappings with versioned parsers. Use parameterized SQL, bounded transactions and lock timeouts.
 - Use stable installation/Connection-scoped provider/model identifiers and durable ownership proofs. Repeated desired state is a no-op, not a second provider. Collision with an unmanaged row is a conflict, never adoption.

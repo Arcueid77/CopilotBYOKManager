@@ -53,13 +53,53 @@
     if (client.kind === "github-copilot-app" && typeof sync?.enabled === "boolean") {
       supportsWrite = sync.enabled && (sync.reviewSupported ?? supportsWrite);
     }
-    if (client.supportsWrite && configuration(client, snapshot)?.state === "unsupported") supportsWrite = false;
+    const current = configuration(client, snapshot);
+    if (client.supportsWrite && current?.state === "unsupported") supportsWrite = false;
+    if (supportsWrite && current?.writeBlocker) return { ...client, supportsWrite, writeBlocker: current.writeBlocker };
     return supportsWrite === client.supportsWrite ? client : { ...client, supportsWrite };
   }
 
   function sources(client, snapshot) {
     const current = configuration(client, snapshot);
-    return current?.state === "available" && Array.isArray(current.sources) ? current.sources : [];
+    return current?.state === "available" ? (current.sources ?? []).filter(source => !source.notObserved) : [];
+  }
+
+  function syncSource(client, snapshot, connectionId) {
+    return configuration(client, snapshot)?.sources?.find(source => source.connectionId === connectionId);
+  }
+
+  function needsReview(source) {
+    if (!source?.connectionId || ["disabled", "paused"].includes(source.appSyncPhase)) return false;
+    return ["needsUpdate", "locallyModified"].includes(source.syncState)
+      || ["differsFromSaved", "savedSettingsChanged"].includes(source.legacyComparison)
+      || ["pendingAppExit", "reviewRequired", "consentRequired", "conflict", "failed"].includes(source.appSyncPhase);
+  }
+
+  function affectedTargets(connectionId, snapshot) {
+    return ordered(snapshot).filter(client => needsReview(syncSource(client, snapshot, connectionId)));
+  }
+
+  function syncLabel(source, { includeCurrent = false } = {}) {
+    if (!source?.connectionId) return "";
+    if (source.appSyncPhase === "disabled") return "";
+    const sync = ({
+      current: includeCurrent ? tr("配置已是最新") : "", needsUpdate: tr("有待发布的变更"),
+      locallyModified: tr("客户端有本地修改"),
+    })[source.syncState];
+    const legacy = ({
+      differsFromSaved: tr("与已保存配置有差异"), savedSettingsChanged: tr("有待发布的变更"),
+    })[source.legacyComparison];
+    if (source.appSyncPhase === "unsafePermissions") {
+      return sync ? tr("{0} · 写入受限", sync) : tr("同步受文件权限限制");
+    }
+    const app = ({
+      pendingAppExit: tr("等待关闭 Copilot App"), pendingSync: tr("等待同步"),
+      reviewRequired: tr("同步变更待复核"), consentRequired: tr("需要重新确认范围"),
+      conflict: tr("配置有冲突"), failed: tr("同步未完成"),
+      unsupportedSchema: tr("版本或配置暂不支持"),
+    })[source.appSyncPhase];
+    if (source.notObserved && source.appSyncPhase === "reviewRequired") return tr("待重新发布");
+    return app ?? sync ?? legacy ?? "";
   }
 
   function sourceName(source, snapshot) {
@@ -82,6 +122,7 @@
   function stateLabel(state) {
     return ({
       configured: tr("已配置"), empty: tr("未配置"), partial: tr("部分已配置"),
+      recordOnly: tr("待重新发布"),
       unavailable: tr("需核对状态"), missing: tr("未安装"), disabled: tr("已停用"),
       manual: tr("手动配置"), unsupported: tr("不支持自动发布"),
     })[state] ?? tr("需核对状态");
@@ -95,9 +136,14 @@
     const current = configuration(client, snapshot);
     if (current?.state === "available") {
       const values = sources(client, snapshot);
-      return values.length ? result("configured", tr("已配置 {0} 个供应商", values.length), values) : result("empty", tr("未配置供应商"));
+      if (values.length) return result("configured", tr("已配置 {0} 个供应商", values.length), values);
+      if (current.sources?.some(source => source.notObserved && source.connectionId)) {
+        return result("recordOnly", tr("当前配置中没有发布记录对应的供应商。"));
+      }
+      return result("empty", tr("未配置供应商"));
     }
     if (current?.state === "unavailable") {
+      if (current.issue === "unsafePermissions") return result("unavailable", tr("App 存储权限阻止了配置核对。"));
       return result("unavailable", current.issue === "clientRunning" ? tr("退出 Copilot App 后刷新配置。") : tr("配置读取失败"));
     }
     const target = publicationTarget(client, snapshot, data);
@@ -120,8 +166,11 @@
       case "incompatibleEndpoint": return tr("供应商端点与 JetBrains 不兼容，请查看明细。");
       case "modelToolCallingRequired": return tr("有启用的模型不支持工具调用，停用后可发布。");
       case "clientRunning": return tr("退出 Copilot App 后重新核对。");
-      case "unsafeClientPermissions": return tr("App 数据目录允许其他账号读取。请先收紧权限，再核对同步。");
+      case "unsafeClientPermissions": return tr("写入需要保护 App 数据库和日志。请核对文件权限和目录继承权限。");
       case "unsupportedClientFormat": return tr("此配置格式暂不支持");
+      case "configurationConflict": return tr("客户端配置有冲突，请检查目标配置后重试。");
+      case "configurationUnavailable": return tr("无法准备此目标，请核对详细原因后重试。");
+      case "notSelected": return tr("此次跳过");
       default: return "";
     }
   }
@@ -141,5 +190,5 @@
     return Object.hasOwn(platforms, kind) ? surfaceName(kind) : tr("目标未知");
   }
 
-  return { name, surfaceName, visible, ordered, configuration, sources, sourceName, configurationState, stateLabel, publicationTarget, blockerText, canFixProvider, publicationStatus, publicationName };
+  return { name, surfaceName, visible, ordered, configuration, sources, sourceName, syncSource, needsReview, affectedTargets, syncLabel, configurationState, stateLabel, publicationTarget, blockerText, canFixProvider, publicationStatus, publicationName };
 });

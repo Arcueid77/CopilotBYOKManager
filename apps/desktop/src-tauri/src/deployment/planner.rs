@@ -67,9 +67,32 @@ impl PlanStore {
         &mut self,
         connection: &Connection,
         secret: Option<&str>,
-        mut plan: DeploymentPlan,
+        plan: DeploymentPlan,
         targets: &[ClientTarget],
         context: PlanContext,
+    ) -> AppResult<DeploymentPlan> {
+        self.insert_plan(connection, secret, plan, targets, context, false)
+    }
+
+    pub(crate) fn insert_review(
+        &mut self,
+        connection: &Connection,
+        secret: Option<&str>,
+        plan: DeploymentPlan,
+        targets: &[ClientTarget],
+        context: PlanContext,
+    ) -> AppResult<DeploymentPlan> {
+        self.insert_plan(connection, secret, plan, targets, context, true)
+    }
+
+    fn insert_plan(
+        &mut self,
+        connection: &Connection,
+        secret: Option<&str>,
+        mut plan: DeploymentPlan,
+        targets: &[ClientTarget],
+        mut context: PlanContext,
+        isolate_blockers: bool,
     ) -> AppResult<DeploymentPlan> {
         let now = Instant::now();
         self.plans.retain(|_, stored| now < stored.expires_at);
@@ -87,36 +110,71 @@ impl PlanStore {
         validation::validate_api_key(secret)?;
         validate_shape(&plan, connection, targets)?;
         let mut fingerprints = BTreeMap::new();
-        for target_id in &plan.target_ids {
+        for operation in plan.operations.iter_mut().filter(|op| op.supported) {
             let target = targets
                 .iter()
-                .find(|target| target.id == *target_id)
+                .find(|target| target.id == operation.target_id)
                 .ok_or(AppError::PlanChanged)?;
-            fingerprints.insert(target_id.clone(), fingerprint_target(target)?);
+            match fingerprint_target(target) {
+                Ok(value) => {
+                    fingerprints.insert(target.id.clone(), value);
+                }
+                Err(error) if isolate_blockers => super::block(operation, &error, secret),
+                Err(error) => return Err(error),
+            }
         }
-        let (writes, ownership_after) =
-            prepare_writes(connection, secret, &mut plan, targets, &context)?;
+        let (writes, ownership_after) = prepare_writes(
+            connection,
+            secret,
+            &mut plan,
+            targets,
+            &context,
+            isolate_blockers,
+        )?;
+        if !plan
+            .operations
+            .iter()
+            .any(|op| op.supported && op.target_kind == crate::domain::ClientKind::GithubCopilotApp)
+        {
+            context.app = None;
+        }
         plan.app_scope_confirmation = context
             .app
             .as_ref()
             .is_some_and(|app| app.grant_epoch.is_some());
         plan.app_model_removals.clear();
+        plan.app_storage_protection = None;
         for write in &writes {
             if let crate::transaction::Resource::AppSqlite(resource) = &write.resource {
+                plan.app_storage_protection = resource.protection_scope();
                 plan.app_model_removals.extend(
                     resource.removed_models(write.before.as_deref(), write.after.as_deref())?,
                 );
             }
         }
         let mut after_fingerprints = BTreeMap::new();
-        for target in targets
-            .iter()
-            .filter(|target| plan.target_ids.contains(&target.id))
-        {
+        for operation in plan.operations.iter().filter(|op| op.supported) {
+            let target = targets
+                .iter()
+                .find(|target| target.id == operation.target_id)
+                .ok_or(AppError::PlanChanged)?;
             after_fingerprints.insert(
                 target.id.clone(),
                 fingerprint_target_with_writes(target, Some(&writes))?,
             );
+        }
+        let redact = |value: &str| crate::redact::redact_with_secret(value, secret);
+        plan.connection_name = redact(&plan.connection_name);
+        plan.app_model_removals
+            .iter_mut()
+            .for_each(|value| *value = redact(value));
+        for operation in &mut plan.operations {
+            operation.title = redact(&operation.title);
+            operation.description = redact(&operation.description);
+            operation
+                .changes
+                .iter_mut()
+                .for_each(|value| *value = redact(value));
         }
         // IDs and timestamps are created here, never adopted from frontend data.
         plan.id = Uuid::new_v4().to_string();
@@ -188,7 +246,7 @@ fn validate_shape(
     if requested.len() != plan.target_ids.len() || requested != operations {
         return Err(AppError::PlanChanged);
     }
-    for operation in &plan.operations {
+    for operation in plan.operations.iter().filter(|op| op.supported) {
         if !targets
             .iter()
             .any(|target| target.id == operation.target_id && target.kind == operation.target_kind)
@@ -215,7 +273,7 @@ pub fn validate_plan(
         return Err(AppError::PlanChanged);
     }
     validate_shape(&stored.plan, connection, targets)?;
-    for operation in &stored.plan.operations {
+    for operation in stored.plan.operations.iter().filter(|op| op.supported) {
         let target = targets
             .iter()
             .find(|target| target.id == operation.target_id)

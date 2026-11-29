@@ -24,7 +24,7 @@
   function settings(status, snapshot, native) {
     const frozen = Boolean(snapshot.stateRecovery || snapshot.deploymentRecovery);
     const enabled = status?.enabled === true;
-    const reason = compatibilityLabel(status?.compatibilityIssue);
+    const reason = compatibilityLabel(status?.compatibilityIssue) || (status?.phase === "unsafePermissions" ? tr("写入需要保护 App 数据库和日志。请核对文件权限和目录继承权限。") : "");
     return `<section data-app-sync-settings>
       ${reason ? `<p class="manager-meta">${reason}</p>` : ""}
       <button type="button" role="switch" class="switch manager-switch" aria-label="${tr("实验性自动同步")}" aria-checked="${enabled}"
@@ -36,7 +36,7 @@
     if (reason) return reason;
     if (error?.code === "appRunning") return tr("Copilot App 仍在后台运行。请从它的托盘菜单退出后再试。");
     if (error?.code === "appExitUnverified") return tr("无法确认 Copilot App 已退出。请检查后台进程后重试。");
-    if (error?.code === "unsafePermissions") return tr("App 数据目录允许其他账号读取。请先收紧权限，再核对同步。");
+    if (error?.code === "unsafePermissions") return tr("写入需要保护 App 数据库和日志。请核对文件权限和目录继承权限。");
     if (error?.code === "writeBusy") return tr("有其他配置操作正在进行，请完成后重试。");
     return error?.message || String(error);
   }

@@ -1,4 +1,6 @@
-use crate::domain::{ClientKind, ClientTarget, Connection, DeploymentPlan};
+use crate::domain::{
+    ClientKind, ClientTarget, Connection, DeploymentBlocker, DeploymentOperation, DeploymentPlan,
+};
 use crate::error::{AppError, AppResult};
 use crate::{adapters, safe_io, transaction};
 #[cfg(test)]
@@ -29,6 +31,7 @@ use std::fs;
 
 pub mod ownership;
 mod planner;
+pub(crate) mod projection;
 pub mod publication;
 pub use planner::{validate_plan, PlanContext, PlanStore, StoredPlan};
 #[cfg(test)]
@@ -40,6 +43,7 @@ pub(super) fn prepare_writes(
     plan: &mut DeploymentPlan,
     targets: &[ClientTarget],
     context: &PlanContext,
+    isolate_blockers: bool,
 ) -> AppResult<(
     Vec<transaction::PreparedWrite>,
     Vec<ownership::TargetOwnership>,
@@ -56,84 +60,63 @@ pub(super) fn prepare_writes(
         if !operation.supported {
             continue;
         }
-        let writable =
-            target.supports_write || (revoke && target.kind == ClientKind::GithubCopilotApp);
-        if !target.detected || !writable {
-            return Err(AppError::Unsupported("Target is not writable".into()));
-        }
-        let (prepared, resource_id, projection) = match target.kind {
-            ClientKind::VsCodeCopilot => {
-                let path = Path::new(target.path.as_deref().ok_or_else(|| {
-                    AppError::Config("Missing VS Code configuration path".into())
-                })?);
-                let (write, projection) = adapters::vscode::prepare_owned(
-                    connection,
-                    secret,
-                    path,
-                    &context.owner_id,
-                    &context.ownership,
-                    revoke,
-                )?;
-                let resource_id = ownership::resource_id(&write.resource);
-                let mut prepared = Vec::new();
-                if write.changed() {
-                    if let Some(before) = &write.before {
-                        if let Some(backup) = adapters::vscode::original_backup(path, before)? {
-                            prepared.push(backup);
-                        }
-                    }
-                }
-                prepared.push(write);
-                (prepared, resource_id, projection)
+        let prepared = prepare_target(
+            connection,
+            secret,
+            target,
+            context,
+            revoke,
+            isolate_blockers,
+        );
+        let (prepared, resource_id, projection, change) = match prepared {
+            Ok(value) => value,
+            Err(error) if isolate_blockers => {
+                block(operation, &error, secret);
+                continue;
             }
-            ClientKind::CopilotCli => adapters::copilot_cli::prepare_owned(
-                connection,
-                secret,
-                &context.owner_id,
-                &context.ownership,
-                revoke,
-            )?,
-            ClientKind::JetBrainsCopilot => {
-                // Native metadata must still match the reviewed schema/target.
-                adapters::jetbrains::ensure_writable(target)?;
-                let (write, projection) = adapters::jetbrains::byok::prepare_owned(
-                    connection,
-                    secret,
-                    &context.owner_id,
-                    &context.ownership,
-                    revoke,
-                )?;
-                let resource_id = ownership::resource_id(&write.resource);
-                (vec![write], resource_id, projection)
-            }
-            ClientKind::GithubCopilotApp => {
-                let approval = context.app.as_ref().ok_or(AppError::PlanChanged)?;
-                if approval.revoke != revoke {
-                    return Err(AppError::PlanChanged);
-                }
-                let (write, projection) = adapters::github_app::sqlite::prepare(
-                    connection,
-                    secret,
-                    &context.owner_id,
-                    &context.ownership,
-                    &approval.target,
-                    approval.consent_revision.clone(),
-                    revoke,
-                )?;
-                let resource_id = ownership::resource_id(&write.resource);
-                plan.app_recreates_provider = !revoke
-                    && write.before.is_none()
-                    && write.after.is_some()
-                    && adapters::github_app::sqlite::bound_proof(
-                        &context.ownership,
-                        &context.owner_id,
-                        &connection.id,
-                        &resource_id,
-                    )
-                    .is_some();
-                (vec![write], resource_id, projection)
-            }
+            Err(error) => return Err(error),
         };
+        let proof = context.ownership.iter().find(|proof| {
+            proof.target_kind == target.kind
+                && proof.owner_id == context.owner_id
+                && proof.resource_id == resource_id
+                && proof.connection_id == connection.id
+        });
+        let structure_fingerprint = change
+            .as_ref()
+            .and_then(|change| change.after.as_ref())
+            .map(projection::Projection::fingerprint)
+            .transpose()?;
+        if let Some(change) = change {
+            let mut diff =
+                projection::Projection::diff(change.before.as_ref(), change.after.as_ref());
+            diff.credential_changed |= change.credential_changed
+                || (!revoke
+                    && proof
+                        .and_then(|p| p.secret_revision)
+                        .is_some_and(|revision| revision != connection.secret_revision));
+            diff.settings_changed |= change.headers_changed;
+            if diff == Default::default() && change.before_claim != projection {
+                diff.settings_changed = true;
+            }
+            // Native-only full claims also protect credential-only or opaque
+            // edits the dashboard intentionally cannot compare.
+            operation.overwrite_required = !revoke
+                && proof.is_some_and(|proof| {
+                    !change.matches_claim(&proof.projection_fingerprint)
+                        && change.before_claim != projection
+                });
+            if !revoke
+                && target.kind == ClientKind::GithubCopilotApp
+                && diff.provider_added
+                && proof.is_some()
+            {
+                plan.app_recreates_provider = true;
+                // The existing recreation confirmation covers the absent row.
+                operation.overwrite_required = false;
+            }
+            operation.diff = Some(diff);
+        }
         ownership_after.retain(|proof| {
             if target.kind == ClientKind::CopilotCli {
                 return !(proof.target_kind == ClientKind::CopilotCli
@@ -145,6 +128,18 @@ pub(super) fn prepare_writes(
                 && (target.kind != ClientKind::JetBrainsCopilot || proof.target_id == target.id))
         });
         if let Some(projection_fingerprint) = projection {
+            let deployed_at = chrono::Utc::now();
+            // Update the baseline on existing consumers of the shared catalog
+            // even when the user reviewed only one of its instances.
+            for proof in ownership_after.iter_mut().filter(|proof| {
+                proof.resource_id == resource_id && proof.connection_id == connection.id
+            }) {
+                proof.projection_fingerprint = projection_fingerprint.clone();
+                proof.structure_fingerprint = structure_fingerprint.clone();
+                proof.secret_revision = Some(connection.secret_revision);
+                proof.header_revision = Some(connection.header_revision);
+                proof.deployed_at = deployed_at;
+            }
             ownership_after.push(ownership::TargetOwnership {
                 owner_id: context.owner_id.clone(),
                 connection_id: connection.id.clone(),
@@ -152,8 +147,11 @@ pub(super) fn prepare_writes(
                 target_kind: target.kind,
                 resource_id,
                 projection_fingerprint,
+                structure_fingerprint,
+                secret_revision: Some(connection.secret_revision),
+                header_revision: Some(connection.header_revision),
                 target_fingerprint: fingerprint_target_with_writes(target, Some(&prepared))?,
-                deployed_at: chrono::Utc::now(),
+                deployed_at,
             });
         }
         let changed = prepared.iter().filter(|write| write.changed()).count();
@@ -178,6 +176,140 @@ pub(super) fn prepare_writes(
         writes.extend(prepared);
     }
     Ok((transaction::deduplicate(writes)?, ownership_after))
+}
+
+pub(crate) fn block(operation: &mut DeploymentOperation, error: &AppError, secret: Option<&str>) {
+    operation.supported = false;
+    operation.requires_restart = false;
+    operation.changes.clear();
+    operation.description = crate::redact::redact_with_secret(&error.to_string(), secret);
+    operation.blocker = Some(match error {
+        AppError::AppRunning | AppError::AppExitUnverified => DeploymentBlocker::ClientRunning,
+        AppError::OwnershipConflict | AppError::AppProviderReferenced => {
+            DeploymentBlocker::ConfigurationConflict
+        }
+        AppError::UnsafeAppPermissions => DeploymentBlocker::UnsafeClientPermissions,
+        AppError::AppCompatibility(_) | AppError::Unsupported(_) => {
+            DeploymentBlocker::UnsupportedClientFormat
+        }
+        _ => DeploymentBlocker::ConfigurationUnavailable,
+    });
+}
+
+type PreparedTarget = (
+    Vec<transaction::PreparedWrite>,
+    String,
+    Option<String>,
+    Option<projection::Change>,
+);
+
+fn prepare_target(
+    connection: &Connection,
+    secret: Option<&str>,
+    target: &ClientTarget,
+    context: &PlanContext,
+    revoke: bool,
+    review_app_drift: bool,
+) -> AppResult<PreparedTarget> {
+    let writable = target.supports_write || (revoke && target.kind == ClientKind::GithubCopilotApp);
+    if !target.detected || !writable {
+        return Err(AppError::Unsupported("Target is not writable".into()));
+    }
+    let prepared = match target.kind {
+        ClientKind::VsCodeCopilot => {
+            let path =
+                Path::new(target.path.as_deref().ok_or_else(|| {
+                    AppError::Config("Missing VS Code configuration path".into())
+                })?);
+            let (write, projection) = adapters::vscode::prepare_owned(
+                connection,
+                secret,
+                path,
+                &context.owner_id,
+                &context.ownership,
+                revoke,
+            )?;
+            let resource_id = ownership::resource_id(&write.resource);
+            let mut prepared = Vec::new();
+            if write.changed() {
+                if let Some(before) = &write.before {
+                    if let Some(backup) = adapters::vscode::original_backup(path, before)? {
+                        prepared.push(backup);
+                    }
+                }
+            }
+            let change = adapters::vscode::publication_change(&write, path, connection)?;
+            prepared.push(write);
+            (prepared, resource_id, projection, Some(change))
+        }
+        ClientKind::CopilotCli => {
+            let (writes, resource, projection) = adapters::copilot_cli::prepare_owned(
+                connection,
+                secret,
+                &context.owner_id,
+                &context.ownership,
+                revoke,
+            )?;
+            let change = (resource != ownership::cli_resource_id())
+                .then(|| {
+                    adapters::copilot_cli::provider_registry::publication_change(
+                        &writes[0],
+                        &context.owner_id,
+                        connection,
+                    )
+                })
+                .transpose()?;
+            (writes, resource, projection, change)
+        }
+        ClientKind::JetBrainsCopilot => {
+            // Native metadata must still match the reviewed schema/target.
+            adapters::jetbrains::ensure_writable(target)?;
+            let (write, projection) = adapters::jetbrains::byok::prepare_owned(
+                connection,
+                secret,
+                &context.owner_id,
+                &context.ownership,
+                revoke,
+            )?;
+            let resource_id = ownership::resource_id(&write.resource);
+            let change = adapters::jetbrains::byok::publication_change(
+                &write,
+                &context.owner_id,
+                connection,
+            )?;
+            (vec![write], resource_id, projection, Some(change))
+        }
+        ClientKind::GithubCopilotApp => {
+            let approval = context.app.as_ref().ok_or(AppError::PlanChanged)?;
+            if approval.revoke != revoke {
+                return Err(AppError::PlanChanged);
+            }
+            let (write, projection) = if review_app_drift && !revoke {
+                adapters::github_app::sqlite::prepare_reviewed(
+                    connection,
+                    secret,
+                    &context.owner_id,
+                    &context.ownership,
+                    &approval.target,
+                    approval.consent_revision.clone(),
+                )?
+            } else {
+                adapters::github_app::sqlite::prepare(
+                    connection,
+                    secret,
+                    &context.owner_id,
+                    &context.ownership,
+                    &approval.target,
+                    approval.consent_revision.clone(),
+                    revoke,
+                )?
+            };
+            let resource_id = ownership::resource_id(&write.resource);
+            let change = adapters::github_app::sqlite::publication_change(&write)?;
+            (vec![write], resource_id, projection, Some(change))
+        }
+    };
+    Ok(prepared)
 }
 
 pub fn fingerprint_target(target: &ClientTarget) -> AppResult<String> {
@@ -256,12 +388,12 @@ pub fn ensure_no_pending_journal(state_path: &Path) -> AppResult<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::domain::{ApiProtocol, ClientStatus, ModelCapabilities, ModelSpec, ProviderKind};
     use std::collections::BTreeMap;
 
-    pub(super) fn connection() -> Connection {
+    pub(crate) fn connection() -> Connection {
         let now = Utc::now();
         Connection {
             id: "one".to_string(),
@@ -280,12 +412,14 @@ mod tests {
             }],
             secret_ref: "connection:one".to_string(),
             has_secret: true,
+            secret_revision: 0,
+            header_revision: 0,
             created_at: now,
             updated_at: now,
         }
     }
 
-    pub(super) fn target(path: &Path) -> ClientTarget {
+    pub(crate) fn target(path: &Path) -> ClientTarget {
         ClientTarget {
             id: "vscode:test".to_string(),
             kind: ClientKind::VsCodeCopilot,
@@ -315,12 +449,15 @@ mod tests {
                 changes: vec![],
                 supported: true,
                 blocker: None,
+                diff: None,
+                overwrite_required: false,
                 requires_restart: false,
             }],
             created_at: Utc::now(),
             app_model_removals: Vec::new(),
             app_scope_confirmation: false,
             app_recreates_provider: false,
+            app_storage_protection: None,
         }
     }
 

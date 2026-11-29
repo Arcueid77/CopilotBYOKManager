@@ -18,7 +18,7 @@ pub(super) fn path() -> AppResult<PathBuf> {
         .ok_or_else(|| AppError::Config("Cannot resolve Copilot configuration root".into()))
 }
 
-pub(super) fn resource() -> AppResult<transaction::Resource> {
+pub(crate) fn resource() -> AppResult<transaction::Resource> {
     Ok(transaction::Resource::File(safe_io::resource_path(
         &path()?
     )?))
@@ -62,8 +62,8 @@ pub(super) fn provider_name(owner: &str, connection: &str) -> AppResult<String> 
     ))
 }
 
-fn projection(root: &Map<String, Value>, provider: &str) -> AppResult<String> {
-    fingerprint::json(
+fn projection(root: &Map<String, Value>, provider: &str, canonical: bool) -> AppResult<String> {
+    crate::deployment::projection::json_claim(
         schema::SCHEMA,
         &(
             root["providers"]
@@ -78,6 +78,7 @@ fn projection(root: &Map<String, Value>, provider: &str) -> AppResult<String> {
                 .filter(|m| m["provider"] == provider)
                 .collect::<Vec<_>>(),
         ),
+        canonical,
     )
 }
 
@@ -124,11 +125,16 @@ fn observe_at(
         {
             label = crate::redact::redact_with_secret(&label, value.as_str());
         }
-        sources.push(ConfiguredSource::new(
-            &label,
-            known.map(|c| c.id.as_str()),
-            models.iter().filter(|m| m["provider"] == name).count(),
-        )?);
+        let entries = models
+            .iter()
+            .filter(|m| m["provider"] == name)
+            .collect::<Vec<_>>();
+        let mut source =
+            ConfiguredSource::new(&label, known.map(|c| c.id.as_str()), entries.len())?;
+        if known.is_some() {
+            source.set_structure(owner, structure(provider, entries));
+        }
+        sources.push(source);
     }
     Ok(Some(sources))
 }
@@ -231,13 +237,8 @@ fn prepare_at(
     // needs confirmation, not historical ownership; revocation needs both.
     let provider_index = remove_group(&mut root, "providers", "name", &provider);
     let model_index = remove_group(&mut root, "models", "provider", &provider);
-    let enabled = connection
-        .models
-        .iter()
-        .filter(|m| m.enabled)
-        .collect::<Vec<_>>();
     let mut claim = None;
-    if !revoke && !enabled.is_empty() {
+    if !revoke && connection.default_model().is_some() {
         if secret.is_none()
             && (connection.has_secret
                 || connection.headers.values().any(|v| v.contains("${apiKey}")))
@@ -249,64 +250,18 @@ fn prepare_at(
         if !super::supports_models(connection) {
             return Err(AppError::Unsupported("Copilot CLI requires tool-calling models; disable incompatible models before publishing".into()));
         }
-        let kind = match (connection.protocol, connection.provider_kind) {
-            (ApiProtocol::Messages, _) => "anthropic",
-            (_, ProviderKind::Azure) => "azure",
-            _ => "openai",
-        };
-        let mut entry = json!({"name": provider, "type": kind, "baseUrl": connection.base_url});
-        if kind != "anthropic" {
-            entry["wireApi"] = json!(if connection.protocol == ApiProtocol::Responses {
-                "responses"
-            } else {
-                "completions"
-            });
-        }
-        if let Some(secret) = secret.filter(|s| !s.is_empty()) {
-            entry["apiKey"] = json!(secret);
-        }
-        let mut headers = Map::new();
-        for (key, value) in &connection.headers {
-            headers.insert(
-                key.clone(),
-                json!(value.replace("${apiKey}", secret.unwrap_or_default())),
-            );
-        }
-        if !headers.is_empty() {
-            entry["headers"] = Value::Object(headers);
-        }
+        let (entry, entries) = render(connection, secret, &provider);
         root.get_mut("providers")
             .unwrap()
             .as_array_mut()
             .unwrap()
             .insert(provider_index, entry);
-        let mut entries = Vec::new();
-        for model in enabled {
-            let mut entry = json!({"id": model.model_id, "provider": provider, "modelId": model.model_id, "wireModel": model.model_id, "name": format!("{} · {}", connection.name, model.name)});
-            if let Some(tokens) = model.capabilities.context_window {
-                entry["maxContextWindowTokens"] = json!(tokens);
-            }
-            if let Some(tokens) = model.capabilities.max_output_tokens {
-                entry["maxOutputTokens"] = json!(tokens);
-            }
-            let mut supports = Map::new();
-            if let Some(vision) = model.capabilities.vision {
-                supports.insert("vision".into(), json!(vision));
-            }
-            if let Some(tool_calls) = model.capabilities.tool_calling {
-                supports.insert("toolCalls".into(), json!(tool_calls));
-            }
-            if !supports.is_empty() {
-                entry["capabilities"] = json!({"supports": supports});
-            }
-            entries.push(entry);
-        }
         root.get_mut("models")
             .unwrap()
             .as_array_mut()
             .unwrap()
             .splice(model_index..model_index, entries);
-        claim = Some(projection(&root, &provider)?);
+        claim = Some(projection(&root, &provider, true)?);
     }
     if ["providers", "models"]
         .iter()
@@ -340,6 +295,168 @@ fn prepare_at(
     }
     write.before = before;
     Ok((write, claim))
+}
+
+fn render(connection: &Connection, secret: Option<&str>, provider: &str) -> (Value, Vec<Value>) {
+    let kind = match (connection.protocol, connection.provider_kind) {
+        (ApiProtocol::Messages, _) => "anthropic",
+        (_, ProviderKind::Azure) => "azure",
+        _ => "openai",
+    };
+    let mut provider_entry =
+        json!({"name": provider, "type": kind, "baseUrl": connection.base_url});
+    if kind != "anthropic" {
+        provider_entry["wireApi"] = json!(if connection.protocol == ApiProtocol::Responses {
+            "responses"
+        } else {
+            "completions"
+        });
+    }
+    if let Some(secret) = secret.filter(|s| !s.is_empty()) {
+        provider_entry["apiKey"] = json!(secret);
+    }
+    let mut headers = Map::new();
+    for (key, value) in &connection.headers {
+        headers.insert(
+            key.clone(),
+            json!(value.replace("${apiKey}", secret.unwrap_or_default())),
+        );
+    }
+    if !headers.is_empty() {
+        provider_entry["headers"] = Value::Object(headers);
+    }
+    let mut entries = Vec::new();
+    for model in connection.enabled_models() {
+        let mut entry = json!({"id": model.model_id, "provider": provider, "modelId": model.model_id, "wireModel": model.model_id, "name": format!("{} · {}", connection.name, model.name)});
+        if let Some(tokens) = model.capabilities.context_window {
+            entry["maxContextWindowTokens"] = json!(tokens);
+        }
+        if let Some(tokens) = model.capabilities.max_output_tokens {
+            entry["maxOutputTokens"] = json!(tokens);
+        }
+        let mut supports = Map::new();
+        if let Some(vision) = model.capabilities.vision {
+            supports.insert("vision".into(), json!(vision));
+        }
+        if let Some(tool_calls) = model.capabilities.tool_calling {
+            supports.insert("toolCalls".into(), json!(tool_calls));
+        }
+        if !supports.is_empty() {
+            entry["capabilities"] = json!({"supports": supports});
+        }
+        entries.push(entry);
+    }
+    (provider_entry, entries)
+}
+
+fn credential(provider: &Value) -> Value {
+    crate::deployment::projection::fields(provider, &["apiKey", "bearerToken", "apiKeyCommand"])
+}
+
+fn structure<'a>(
+    provider: &Value,
+    models: impl IntoIterator<Item = &'a Value>,
+) -> AppResult<crate::deployment::projection::Projection> {
+    use crate::deployment::projection::{fields, header_names, scalar, Model, Projection};
+    let mut projection = Projection {
+        endpoint: scalar(&provider["baseUrl"]),
+        protocol: scalar(&provider["wireApi"]),
+        settings: fields(provider, &["type"]),
+        headers: header_names(&provider["headers"]),
+        key_present: ["apiKey", "bearerToken", "apiKeyCommand"]
+            .iter()
+            .any(|key| provider.get(key).is_some_and(|value| !value.is_null())),
+        ..Default::default()
+    };
+    for model in models {
+        let label = model["name"].as_str();
+        let (provider_label, model_label) = label
+            .and_then(|label| label.split_once(" · "))
+            .map_or((None, label), |(provider, model)| {
+                (Some(provider.to_owned()), Some(model))
+            });
+        projection.add_model(
+            text(model, "id")?,
+            Model {
+                provider_label,
+                settings: json!((
+                    model_label,
+                    fields(
+                        model,
+                        &[
+                            "modelId",
+                            "wireModel",
+                            "maxContextWindowTokens",
+                            "maxOutputTokens"
+                        ]
+                    ),
+                    fields(&model["capabilities"]["supports"], &["vision", "toolCalls"])
+                )),
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(projection)
+}
+
+pub(crate) fn desired_structure(connection: &Connection, owner: &str) -> AppResult<String> {
+    let key = connection
+        .has_secret
+        .then_some(crate::deployment::projection::KEY_PRESENT);
+    let (provider, models) = render(connection, key, &provider_name(owner, &connection.id)?);
+    structure(&provider, &models)?.fingerprint()
+}
+
+pub(crate) fn publication_change(
+    write: &transaction::PreparedWrite,
+    owner: &str,
+    connection: &Connection,
+) -> AppResult<crate::deployment::projection::Change> {
+    use crate::deployment::projection::header_settings;
+    let name = provider_name(owner, &connection.id)?;
+    let before = parse(write.before.as_deref())?;
+    let after = parse(write.after.as_deref())?;
+    let provider = |root: &Map<String, Value>| {
+        root["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .cloned()
+    };
+    let project = |root: &Map<String, Value>, provider: &Value| {
+        structure(
+            provider,
+            root["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["provider"] == name),
+        )
+    };
+    let old = provider(&before);
+    let new = provider(&after);
+    Ok(crate::deployment::projection::Change {
+        before: old.as_ref().map(|p| project(&before, p)).transpose()?,
+        after: new.as_ref().map(|p| project(&after, p)).transpose()?,
+        before_claim: old
+            .as_ref()
+            .map(|_| projection(&before, &name, true))
+            .transpose()?,
+        legacy_before_claim: old
+            .as_ref()
+            .map(|_| projection(&before, &name, false))
+            .transpose()?,
+        credential_changed: old.as_ref().map(credential) != new.as_ref().map(credential)
+            && (old
+                .as_ref()
+                .is_some_and(|p| credential(p).as_object().is_some_and(|v| !v.is_empty()))
+                || new
+                    .as_ref()
+                    .is_some_and(|p| credential(p).as_object().is_some_and(|v| !v.is_empty()))),
+        headers_changed: matches!((&old, &new), (Some(old), Some(new)) if
+            header_settings(&old["headers"], old["apiKey"].as_str()) != header_settings(&new["headers"], new["apiKey"].as_str())),
+    })
 }
 
 fn remove_group(root: &mut Map<String, Value>, array: &str, key: &str, provider: &str) -> usize {

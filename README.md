@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Arcueid77/CopilotBYOKManager/actions/workflows/ci.yml"><img src="https://github.com/Arcueid77/CopilotBYOKManager/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-v0.2%20candidate-purple" alt="v0.2 candidate">
+  <img src="https://img.shields.io/badge/status-v0.3%20candidate-purple" alt="v0.3 candidate">
   <img src="https://img.shields.io/badge/interface-English%20%7C%20简体中文-blue" alt="English and Simplified Chinese">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
@@ -23,7 +23,7 @@
   Community: <a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.2.6** — [Download Windows and macOS packages](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+> **v0.3.0** adds provider change previews, batch updates and single-target retry. [Download for Windows or macOS](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.3.0).
 
 ![Overview — interface example with simulated data](docs/images/overview-en.png)
 

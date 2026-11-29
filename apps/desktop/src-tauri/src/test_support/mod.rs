@@ -185,6 +185,12 @@ pub fn credential(reference: &str, change: Option<Option<&str>>) -> AppResult<Op
             .transpose(),
     }
 }
+pub fn credential_present(reference: &str) -> AppResult<bool> {
+    let key = format!("{:x}", Sha256::digest(reference.as_bytes()));
+    let path = checked(&format!("private/credentials/{key}"))?;
+    crate::safe_file::ensure_regular_or_missing(&path)?;
+    Ok(path.is_file())
+}
 pub fn registry(name: &str, change: Option<Option<&[u8]>>) -> AppResult<Option<Vec<u8>>> {
     if (!name.starts_with("COPILOT_")
         && !matches!(

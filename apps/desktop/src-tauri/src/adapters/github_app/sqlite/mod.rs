@@ -30,6 +30,8 @@ pub struct AppResource {
     pub connection_id: String,
     pub consent_revision: String,
     pub revoke: bool,
+    #[serde(skip)]
+    protection: Option<security::Protection>,
 }
 
 pub(crate) fn open_readonly(path: &std::path::Path) -> AppResult<Connection> {
@@ -63,6 +65,19 @@ fn configure(db: &Connection) -> AppResult<()> {
 }
 
 impl AppResource {
+    pub(crate) fn protection_scope(&self) -> Option<crate::domain::AppStorageProtection> {
+        self.protection.as_ref().map(|plan| plan.scope)
+    }
+
+    pub(crate) fn protect_storage(&self, authorize: impl Fn() -> AppResult<()>) -> AppResult<()> {
+        if let Some(plan) = &self.protection {
+            self.target.verify_for_review()?;
+            authorize()?;
+            plan.apply(&self.target.database, authorize)?;
+        }
+        Ok(())
+    }
+
     pub fn key(&self) -> String {
         let value = format!(
             "app-sqlite:{}:{}:{}:{}:{}:{}",
@@ -89,7 +104,7 @@ impl AppResource {
         {
             return Err(AppError::PlanChanged);
         }
-        let _guard = self.target.verify()?;
+        let _guard = self.target.verify_for_review()?;
         let db = open_readonly(&self.target.database)?;
         self.target.check_schema(&db)?;
         rows::read(&db, &self.provider_id, self.target.format)?
@@ -103,7 +118,20 @@ impl AppResource {
     ) -> AppResult<Vec<String>> {
         let before = before.map(rows::Projection::decode).transpose()?;
         let after = after.map(rows::Projection::decode).transpose()?;
-        Ok(rows::removed(before.as_ref(), after.as_ref()))
+        let mut removed = rows::removed(before.as_ref(), after.as_ref());
+        if let Some(before) = &before {
+            let (_, headers) = before.setting_fields()?;
+            for model in &mut removed {
+                *model = crate::redact::redact_text(model);
+                for value in headers.values() {
+                    *model = crate::redact::redact_with_secret(model, Some(value));
+                    if let Some(key) = crate::provider_import::bearer_key(value) {
+                        *model = crate::redact::redact_with_secret(model, Some(key));
+                    }
+                }
+            }
+        }
+        Ok(removed)
     }
     pub fn write(
         &self,
@@ -202,6 +230,7 @@ pub fn resource(
         connection_id: connection.into(),
         consent_revision,
         revoke,
+        protection: None,
     })
 }
 
@@ -229,15 +258,72 @@ pub fn prepare(
     consent_revision: String,
     revoke: bool,
 ) -> AppResult<(crate::transaction::PreparedWrite, Option<String>)> {
+    prepare_inner(
+        connection,
+        secret,
+        owner,
+        records,
+        target,
+        consent_revision,
+        if revoke {
+            WriteMode::Revoke
+        } else {
+            WriteMode::Sync
+        },
+    )
+}
+
+pub(crate) fn prepare_reviewed(
+    connection: &Provider,
+    secret: Option<&str>,
+    owner: &str,
+    records: &[TargetOwnership],
+    target: &Target,
+    consent_revision: String,
+) -> AppResult<(crate::transaction::PreparedWrite, Option<String>)> {
+    prepare_inner(
+        connection,
+        secret,
+        owner,
+        records,
+        target,
+        consent_revision,
+        WriteMode::Publish,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum WriteMode {
+    Revoke,
+    Sync,
+    Publish,
+}
+
+fn prepare_inner(
+    connection: &Provider,
+    secret: Option<&str>,
+    owner: &str,
+    records: &[TargetOwnership],
+    target: &Target,
+    consent_revision: String,
+    mode: WriteMode,
+) -> AppResult<(crate::transaction::PreparedWrite, Option<String>)> {
+    let revoke = matches!(mode, WriteMode::Revoke);
     if !revoke && connection.has_secret && secret.is_none() {
         return Err(AppError::Secret(
             "The selected provider key is unavailable in the manager credential store".into(),
         ));
     }
-    let app_resource = resource(target, owner, &connection.id, consent_revision, revoke)?;
+    let mut app_resource = resource(target, owner, &connection.id, consent_revision, revoke)?;
+    let _guard = if matches!(mode, WriteMode::Publish) {
+        let guard = target.verify_for_review()?;
+        app_resource.protection = security::review_protection(&target.database)?;
+        guard
+    } else {
+        target.verify()?
+    };
     let physical = crate::transaction::Resource::AppSqlite(Box::new(app_resource.clone()));
     let resource_id = ownership::resource_id(&physical);
-    let _guard = target.verify()?;
     let db = open_readonly(&target.database)?;
     target.check_schema(&db)?;
     let has_row = rows::provider_present(&db, &app_resource.provider_id)?;
@@ -248,18 +334,21 @@ pub fn prepare(
     if revoke && proof.is_none() {
         return Err(ownership::conflict());
     }
-    let before = if has_row { app_resource.read()? } else { None };
+    let before_rows = rows::read(&db, &app_resource.provider_id, target.format)?;
+    let before = before_rows
+        .as_ref()
+        .map(rows::Projection::bytes)
+        .transpose()?;
     if let (Some(proof), Some(bytes)) = (proof, before.as_deref()) {
         if crate::fingerprint::bytes("app-owned-rows-v1", Some(bytes))
             != proof.projection_fingerprint
+            && (!matches!(mode, WriteMode::Publish)
+                || proof.structure_fingerprint.is_none()
+                || rows::foreign_models(&db, &app_resource.provider_id)? != 0)
         {
             return Err(ownership::conflict());
         }
     }
-    let before_rows = before
-        .as_deref()
-        .map(rows::Projection::decode)
-        .transpose()?;
     let after = if revoke {
         None
     } else {
@@ -290,6 +379,154 @@ pub fn prepare(
         },
         projection,
     ))
+}
+
+pub(crate) fn publication_change(
+    write: &crate::transaction::PreparedWrite,
+) -> AppResult<crate::deployment::projection::Change> {
+    let before = write
+        .before
+        .as_deref()
+        .map(rows::Projection::decode)
+        .transpose()?;
+    let after = write
+        .after
+        .as_deref()
+        .map(rows::Projection::decode)
+        .transpose()?;
+    let headers = |projection: Option<&rows::Projection>| -> AppResult<_> {
+        let mut headers = projection
+            .map(rows::Projection::setting_fields)
+            .transpose()?
+            .map_or_else(std::collections::BTreeMap::new, |(_, headers)| headers);
+        let key_name = headers
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case("authorization"))
+            .cloned();
+        let credential = key_name.and_then(|key| headers.remove(&key));
+        Ok((headers, credential))
+    };
+    let (old_headers, old_key) = headers(before.as_ref())?;
+    let (new_headers, new_key) = headers(after.as_ref())?;
+    Ok(crate::deployment::projection::Change {
+        before: before
+            .as_ref()
+            .map(rows::Projection::structure)
+            .transpose()?,
+        after: after
+            .as_ref()
+            .map(rows::Projection::structure)
+            .transpose()?,
+        before_claim: write
+            .before
+            .as_deref()
+            .map(|bytes| crate::fingerprint::bytes("app-owned-rows-v1", Some(bytes))),
+        legacy_before_claim: None,
+        credential_changed: old_key != new_key,
+        headers_changed: before.is_some() && after.is_some() && old_headers != new_headers,
+    })
+}
+
+pub(crate) struct ObservedConfiguration {
+    pub target: Target,
+    pub sources: Vec<crate::deployment::publication::ConfiguredSource>,
+    pub write_blocker: Option<crate::domain::DeploymentBlocker>,
+}
+
+pub(crate) fn observe_configuration(
+    catalog: &crate::deployment::publication::SyncCatalog<'_>,
+    saved_target: Option<&Target>,
+    sync_enabled: bool,
+) -> AppResult<ObservedConfiguration> {
+    use crate::{
+        app_sync::Phase,
+        deployment::publication::{ConfiguredSource, SyncState},
+    };
+    let snapshot = target::open_catalog(saved_target, sync_enabled)?;
+    let target = &snapshot.target;
+    let db = &snapshot.db;
+    let private = snapshot.access == security::StorageAccess::Private;
+    let compare_owned = sync_enabled && saved_target.is_some_and(|old| old.same_scope(target));
+    let mut bindings = std::collections::BTreeMap::new();
+    let mut owned = std::collections::BTreeMap::new();
+    for proof in catalog.proofs.iter().filter(|proof| {
+        proof.target_kind == crate::domain::ClientKind::GithubCopilotApp
+            && proof.target_id == crate::app_sync::TARGET_ID
+            && proof.owner_id == catalog.owner
+    }) {
+        let resource = resource(
+            target,
+            catalog.owner,
+            &proof.connection_id,
+            "0".repeat(64),
+            false,
+        )?;
+        let id = ownership::resource_id(&crate::transaction::Resource::AppSqlite(Box::new(
+            resource.clone(),
+        )));
+        if id == proof.resource_id {
+            owned.insert(resource.provider_id.clone(), proof.connection_id.clone());
+            bindings.insert(resource.provider_id, proof);
+        }
+    }
+    let mut sources = import::provider_catalog(db, target, &owned, private && sync_enabled)?;
+    for (id, proof) in bindings {
+        let Some(connection) = catalog.connection(&proof.connection_id) else {
+            continue;
+        };
+        let observed = sources.contains_key(&id);
+        let source = match sources.entry(id.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(ConfiguredSource::unobserved(connection)?)
+            }
+        };
+        if !compare_owned {
+            continue;
+        }
+        let compared = (|| -> AppResult<_> {
+            let live = rows::read_for_catalog(db, &id, target.format)?;
+            if observed != live.is_some() {
+                return Err(ownership::conflict());
+            }
+            let key = connection
+                .has_secret
+                .then_some(crate::deployment::projection::KEY_PRESENT);
+            let desired = rows::desired(connection, key, &id, live.as_ref(), target.format).ok();
+            let removed = desired
+                .as_ref()
+                .is_some_and(|desired| !rows::removed(live.as_ref(), Some(desired)).is_empty());
+            let structure = |projection: &rows::Projection| projection.structure()?.fingerprint();
+            let live = live.as_ref().map(structure).transpose()?;
+            let desired = desired.as_ref().map(structure).transpose()?;
+            let (sync, legacy) =
+                catalog.compare(connection, proof, live.as_deref(), desired.as_deref());
+            let phase = match sync {
+                _ if !observed || removed || desired.is_none() => Some(Phase::ReviewRequired),
+                SyncState::Current => Some(Phase::SyncedConfiguration),
+                SyncState::NeedsUpdate => Some(Phase::PendingSync),
+                SyncState::LocallyModified => Some(Phase::Conflict),
+                SyncState::Unknown => None,
+            };
+            Ok((sync, legacy, phase))
+        })();
+        let (sync, legacy, phase) =
+            compared.unwrap_or((SyncState::Unknown, None, Some(Phase::Conflict)));
+        source.sync_state = sync;
+        source.legacy_comparison = legacy;
+        source.app_sync_phase = phase;
+    }
+    target::ensure_closed(&target.binary)?;
+    target::no_pending_wal(&target.database)?;
+    let can_publish = private
+        || (sync_enabled && cfg!(windows) && security::review_protection(&target.database).is_ok());
+    let write_blocker =
+        (!can_publish).then_some(crate::domain::DeploymentBlocker::UnsafeClientPermissions);
+    Ok(ObservedConfiguration {
+        target: snapshot.target,
+        sources: sources.into_values().collect(),
+        write_blocker,
+    })
 }
 
 pub fn observed_source(resource: &AppResource) -> AppResult<Option<(String, usize)>> {

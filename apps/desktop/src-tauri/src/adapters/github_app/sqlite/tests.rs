@@ -35,6 +35,8 @@ pub(crate) fn provider() -> Provider {
         }],
         secret_ref: "connection:fixture-connection".into(),
         has_secret: false,
+        secret_revision: 0,
+        header_revision: 0,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     }
@@ -55,11 +57,11 @@ pub(crate) fn database(path: &Path) -> Target {
 
 #[cfg(windows)]
 fn private_directory(path: &Path) {
-    directory_acl(path, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)");
+    set_test_dacl(path, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)");
 }
 
 #[cfg(windows)]
-fn directory_acl(path: &Path, permissions: &str) {
+pub(crate) fn set_test_dacl(path: &Path, permissions: &str) {
     use std::{os::windows::ffi::OsStrExt, ptr};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -114,6 +116,9 @@ fn proof(write: &PreparedWrite, p: &Provider) -> TargetOwnership {
             "app-owned-rows-v1",
             write.after.as_deref(),
         ),
+        structure_fingerprint: None,
+        secret_revision: None,
+        header_revision: None,
         target_fingerprint: "0".repeat(64),
         deployed_at: chrono::Utc::now(),
     }
@@ -722,7 +727,7 @@ fn unsafe_permissions_and_changed_database_identity_are_rejected() {
     let target = database(&root.path().join("data.db"));
     #[cfg(windows)]
     {
-        directory_acl(
+        set_test_dacl(
             root.path(),
             "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)(A;OICI;FR;;;WD)",
         );
@@ -740,6 +745,164 @@ fn unsafe_permissions_and_changed_database_identity_are_rejected() {
     let replacement = database(&target.database);
     assert_ne!(replacement.identity, target.identity);
     assert!(target.verify().is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn directory_readers_can_coexist_with_private_app_writes_and_new_sqlite_journals() {
+    let root = private_root();
+    let target = database(&root.path().join("data.db"));
+    set_test_dacl(
+        root.path(),
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)(A;;FRFX;;;BU)",
+    );
+    let (write, _) = prepare(
+        &provider(),
+        Some("private-fixture-key"),
+        "fixture-owner",
+        &[],
+        &target,
+        "a".repeat(64),
+        false,
+    )
+    .unwrap();
+    let resource = app(&write);
+    resource
+        .write(None, write.after.as_deref(), false, || Ok(()))
+        .unwrap();
+    assert_eq!(resource.read().unwrap(), write.after);
+
+    let db = Connection::open(&target.database).unwrap();
+    db.execute_batch("PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; UPDATE model_providers SET name='pending' WHERE id='manual';").unwrap();
+    assert!(root.path().join("data.db-journal").is_file());
+    assert!(security::open_guard(&target.database).is_ok());
+    db.execute_batch("ROLLBACK; PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; UPDATE model_providers SET name='pending' WHERE id='manual';").unwrap();
+    assert!(root.path().join("data.db-wal").is_file());
+    assert!(root.path().join("data.db-shm").is_file());
+    assert!(security::open_guard(&target.database).is_ok());
+    db.execute_batch("ROLLBACK").unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_acl_distinguishes_directory_traversal_child_file_readers_and_mutation_rights() {
+    use security::StorageAccess::{CatalogOnly, Private};
+    let root = private_root();
+    let target = database(&root.path().join("data.db"));
+    let base = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;OW)";
+    for (rule, expected) in [
+        ("(A;;FRFX;;;WD)", Private),
+        ("(A;CI;GR;;;BU)", Private),
+        ("(A;OICIIO;FA;;;CO)", Private),
+        ("(A;OICI;FRFX;;;BU)", CatalogOnly),
+        ("(A;OIIO;GR;;;AU)", CatalogOnly),
+        ("(A;OINPIO;FR;;;WD)", CatalogOnly),
+    ] {
+        set_test_dacl(root.path(), &format!("{base}{rule}"));
+        assert!(
+            security::catalog_guard(&target.database).is_ok_and(|(_, access)| access == expected),
+            "{rule}"
+        );
+        assert_eq!(
+            security::open_guard(&target.database).is_ok(),
+            expected == Private,
+            "{rule}"
+        );
+    }
+    for rule in [
+        "(A;;FW;;;BU)",
+        "(A;;0x40;;;AU)",
+        "(A;;0x10000;;;BU)",
+        "(A;;0x40000;;;WD)",
+        "(A;;0x80000;;;WD)",
+        "(A;OIIO;GW;;;BU)",
+    ] {
+        set_test_dacl(root.path(), &format!("{base}{rule}"));
+        assert!(
+            matches!(
+                security::catalog_guard(&target.database),
+                Err(AppError::UnsafeAppPermissions)
+            ),
+            "{rule}"
+        );
+        assert!(matches!(
+            security::open_guard(&target.database),
+            Err(AppError::UnsafeAppPermissions)
+        ));
+    }
+    private_directory(root.path());
+    for suffix in ["-wal", "-shm", "-journal", ""] {
+        let file = root.path().join(format!("data.db{suffix}"));
+        if !suffix.is_empty() {
+            crate::safe_file::create_private(&file).unwrap();
+        }
+        set_test_dacl(&file, "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;FR;;;AU)");
+        assert!(security::catalog_guard(&target.database)
+            .is_ok_and(|(_, access)| access == CatalogOnly));
+        assert!(matches!(
+            security::open_guard(&target.database),
+            Err(AppError::UnsafeAppPermissions)
+        ));
+        set_test_dacl(&file, "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;;0x40000;;;BU)");
+        assert!(matches!(
+            security::catalog_guard(&target.database),
+            Err(AppError::UnsafeAppPermissions)
+        ));
+        set_test_dacl(&file, "D:P(A;;FA;;;SY)(A;;FA;;;OW)");
+    }
+}
+
+#[test]
+fn catalog_projections_match_published_structures_without_returning_header_values() {
+    use schema::Format::*;
+    for format in [
+        JsonWithLegacyColumns,
+        JsonWithLegacyColumnsAndAccount,
+        Basic,
+        V1,
+        VisionV2,
+    ] {
+        let root = private_root();
+        let path = root.path().join("data.db");
+        database(&path);
+        let db = Connection::open(&path).unwrap();
+        set_fixture_format(&db, format);
+        drop(db);
+        let target = target::fixture(&path).unwrap();
+        let mut p = provider();
+        p.headers
+            .insert("X-Private-Fixture".into(), "header-value-sentinel".into());
+        p.models[0].capabilities.vision = Some(true);
+        let (write, _) = prepare(
+            &p,
+            Some("key-value-sentinel"),
+            "owner",
+            &[],
+            &target,
+            "0".repeat(64),
+            false,
+        )
+        .unwrap();
+        let resource = app(&write);
+        resource
+            .write(None, write.after.as_deref(), false, || Ok(()))
+            .unwrap();
+        let db = open_readonly(&path).unwrap();
+        let full = rows::read(&db, &resource.provider_id, format)
+            .unwrap()
+            .unwrap();
+        let metadata = rows::read_for_catalog(&db, &resource.provider_id, format)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            metadata.structure().unwrap().fingerprint().unwrap(),
+            full.structure().unwrap().fingerprint().unwrap()
+        );
+        assert!(metadata.structure().unwrap().key_present);
+        let public_fields = String::from_utf8(metadata.bytes().unwrap()).unwrap();
+        assert!(!public_fields.contains("key-value-sentinel"));
+        assert!(!public_fields.contains("header-value-sentinel"));
+    }
 }
 
 #[test]

@@ -630,9 +630,10 @@ dependencies = [
 
 [[package]]
 name = "copilot-byok-manager"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "chrono",
+ "core-foundation 0.10.1",
  "dirs 5.0.1",
  "json5",
  "keyring",
@@ -641,6 +642,7 @@ dependencies = [
  "quick-xml",
  "rusqlite",
  "rust_decimal",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2",

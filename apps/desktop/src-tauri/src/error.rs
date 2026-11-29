@@ -47,12 +47,16 @@ pub enum AppError {
     #[error("The managed provider was removed in Copilot App. Review publication to recreate it.")]
     AppProviderRemoved,
 
+    #[error("Review publication to protect the Copilot App database before synchronizing")]
+    AppStorageReview,
+
     #[error("This provider or one of its models is referenced in Copilot App")]
     AppProviderReferenced,
 
-    #[error(
-        "Copilot App database access is not restricted to its owner and system administrators"
-    )]
+    #[error("Cannot confirm ownership of this provider configuration (missing, conflicting or foreign ownership metadata). No target was written")]
+    OwnershipConflict,
+
+    #[error("Copilot App storage permissions do not protect the database and its SQLite journals")]
     UnsafeAppPermissions,
 
     #[error("{0}")]

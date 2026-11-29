@@ -164,6 +164,7 @@ impl StateStore {
                     return Err(AppError::PlanChanged);
                 }
                 connection.has_secret = true;
+                connection.secret_revision = next_revision(connection.secret_revision)?;
                 writes.push((connection.secret_ref.clone(), key));
             }
         }
@@ -380,6 +381,8 @@ impl StateStore {
             .as_ref()
             .map(|connection| connection.created_at)
             .unwrap_or(now);
+        let secret_revision = existing.as_ref().map_or(0, |c| c.secret_revision);
+        let header_revision = existing.as_ref().map_or(0, |c| c.header_revision);
 
         let mut connection = Connection {
             id,
@@ -394,11 +397,40 @@ impl StateStore {
             models: input.models,
             secret_ref,
             has_secret: false,
+            secret_revision,
+            header_revision,
             created_at,
             updated_at: now,
         };
         connection.normalize();
         validation::validate_connection(&connection)?;
+        if existing
+            .as_ref()
+            .is_some_and(|c| c.headers != connection.headers)
+        {
+            connection.header_revision = next_revision(header_revision)?;
+        }
+        let old_secret = secrets::get(&connection.secret_ref)?;
+        let new_secret = input
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let desired_secret = if input.clear_secret {
+            None
+        } else {
+            new_secret.or(old_secret.as_deref())
+        };
+        let writes_secret = input.clear_secret || new_secret.is_some();
+        if writes_secret
+            && (desired_secret != old_secret.as_deref()
+                || existing
+                    .as_ref()
+                    .is_some_and(|c| c.has_secret != desired_secret.is_some()))
+        {
+            connection.secret_revision = next_revision(secret_revision)?;
+        }
+        connection.has_secret = desired_secret.is_some();
 
         let mut next_state = self.state.clone();
         if let Some(index) = next_state
@@ -418,33 +450,22 @@ impl StateStore {
         });
         serialized_state(&next_state)?;
 
-        let old_secret = secrets::get(&connection.secret_ref)?;
-        let new_secret = input
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
         if input.clear_secret {
             secrets::delete(&connection.secret_ref)?;
         } else if let Some(value) = new_secret {
             secrets::set(&connection.secret_ref, value)?;
         }
-        connection.has_secret =
-            !input.clear_secret && new_secret.or(old_secret.as_deref()).is_some();
-        if let Some(index) = next_state
-            .connections
-            .iter()
-            .position(|candidate| candidate.id == connection.id)
-        {
-            next_state.connections[index].has_secret = connection.has_secret;
-        }
 
         let old_state = std::mem::replace(&mut self.state, next_state);
         if let Err(error) = self.persist() {
             self.state = old_state;
-            let rollback = match old_secret {
-                Some(secret) => secrets::set(&connection.secret_ref, &secret),
-                None => secrets::delete(&connection.secret_ref),
+            let rollback = if writes_secret {
+                match old_secret {
+                    Some(secret) => secrets::set(&connection.secret_ref, &secret),
+                    None => secrets::delete(&connection.secret_ref),
+                }
+            } else {
+                Ok(())
             };
             if let Err(rollback_error) = rollback {
                 return Err(AppError::Config(format!(
@@ -567,6 +588,12 @@ impl StateStore {
     }
 }
 
+fn next_revision(previous: u64) -> AppResult<u64> {
+    previous.checked_add(1).ok_or_else(|| {
+        AppError::InvalidInput("Provider configuration revision limit reached".into())
+    })
+}
+
 fn last_good_path(path: &Path) -> PathBuf {
     path.with_file_name("state.json.last-good")
 }
@@ -683,6 +710,8 @@ mod tests {
                 }],
                 secret_ref: format!("connection:connection-{n}"),
                 has_secret: false,
+                secret_revision: 0,
+                header_revision: 0,
                 created_at: Utc::now(),
                 updated_at: Utc::now(),
             });
@@ -759,6 +788,8 @@ mod tests {
                 }],
                 secret_ref: "connection:fixture".into(),
                 has_secret: false,
+                secret_revision: 0,
+                header_revision: 0,
                 created_at: now,
                 updated_at: now,
             }],
@@ -895,6 +926,81 @@ mod tests {
         fs::create_dir(last_good_path(&path)).unwrap();
         assert!(write_state(&path, &fixture_state("New")).is_err());
         assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn credential_revisions_track_changes_and_rollback_with_a_failed_save() {
+        secrets::with_fake_credentials(|| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("state.json");
+            let mut store = StateStore::open_at(path.clone());
+            let template = &fixture_state("Original").connections[0];
+            let mut draft = ConnectionInput {
+                id: None,
+                name: template.name.clone(),
+                base_url: template.base_url.clone(),
+                provider_kind: template.provider_kind,
+                protocol: template.protocol,
+                headers: template.headers.clone(),
+                models: template.models.clone(),
+                api_key: Some("first-fixture-key".into()),
+                clear_secret: false,
+            };
+            let saved = store.upsert_connection(draft.clone()).unwrap();
+            assert_eq!(saved.secret_revision, 1);
+            draft.id = Some(saved.id.clone());
+            draft.api_key = Some(" first-fixture-key ".into());
+            assert_eq!(
+                store
+                    .upsert_connection(draft.clone())
+                    .unwrap()
+                    .secret_revision,
+                1
+            );
+            draft.api_key = None;
+            draft.name = "Metadata edit".into();
+            assert_eq!(
+                store
+                    .upsert_connection(draft.clone())
+                    .unwrap()
+                    .secret_revision,
+                1
+            );
+            let before = fs::read(&path).unwrap();
+            let backup = last_good_path(&path);
+            fs::remove_file(&backup).unwrap();
+            fs::create_dir(&backup).unwrap();
+            draft.api_key = Some("rotation-fixture-key".into());
+            assert!(store.upsert_connection(draft.clone()).is_err());
+            assert_eq!(store.connection(&saved.id).unwrap().secret_revision, 1);
+            assert_eq!(
+                store.secret_for(&saved).unwrap().as_deref(),
+                Some("first-fixture-key")
+            );
+            assert_eq!(fs::read(&path).unwrap(), before);
+            fs::remove_dir(&backup).unwrap();
+            assert_eq!(
+                store
+                    .upsert_connection(draft.clone())
+                    .unwrap()
+                    .secret_revision,
+                2
+            );
+            draft.api_key = None;
+            draft.clear_secret = true;
+            assert_eq!(
+                store
+                    .upsert_connection(draft.clone())
+                    .unwrap()
+                    .secret_revision,
+                3
+            );
+            assert_eq!(store.upsert_connection(draft).unwrap().secret_revision, 3);
+            let reopened = StateStore::open_at(path);
+            let cleared = reopened.connection(&saved.id).unwrap();
+            assert_eq!(cleared.secret_revision, 3);
+            assert!(reopened.secret_for(&cleared).unwrap().is_none());
+        });
     }
 
     #[test]
