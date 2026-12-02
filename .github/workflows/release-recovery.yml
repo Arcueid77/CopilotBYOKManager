@@ -1,0 +1,71 @@
+name: Release candidate recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag on the original release build
+        required: true
+        type: string
+      ci_run:
+        description: Successful CI run ID for the tagged commit
+        required: true
+        type: string
+      draft_run:
+        description: Original tag build run ID with a failed Draft upload
+        required: true
+        type: string
+      draft_release:
+        description: Existing private Draft release ID
+        required: true
+        type: string
+      mode:
+        description: Upload the original assembly or publish the verified Draft
+        required: true
+        default: draft
+        type: choice
+        options: [draft, publish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copilot-byok-manager-release
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.repository == 'Arcueid77/CopilotBYOKManager' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      CI_RUN_ID: ${{ inputs.ci_run }}
+      DRAFT_RUN_ID: ${{ inputs.draft_run }}
+      DRAFT_RELEASE_ID: ${{ inputs.draft_release }}
+      RELEASE_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - id: source
+        name: Verify the tag, prior checks, assembly and Draft identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/recover-release.mjs --resolve
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          path: target/recovery-assets
+          run-id: ${{ inputs.draft_run }}
+          github-token: ${{ github.token }}
+      - name: Upload the original assembly or publish the verified Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/recover-release.mjs

@@ -45,7 +45,7 @@ export function findCreatedRelease(tag, cli = githubCli, pause = visibilityPause
   throw new Error('Created Draft is unavailable after bounded visibility checks; rerun the upload job');
 }
 
-export function publishRelease({ directory, version, sha, tag, mode, cli = githubCli, downloadDirectory, pause = visibilityPause }) {
+export function publishRelease({ directory, version, sha, tag, mode, cli = githubCli, downloadDirectory, pause = visibilityPause, draftId }) {
   assert.ok(['draft', 'publish'].includes(mode), 'dry-run cannot create a Release');
   assert.match(tag, TAG_PATTERN); assert.equal(tag, `v${version}`);
   assert.match(sha, /^[a-f0-9]{40}$/);
@@ -61,7 +61,24 @@ export function publishRelease({ directory, version, sha, tag, mode, cli = githu
     assert.equal(object.sha, sha, 'Tag moved after validation; refusing Release mutation');
   };
   checkTag();
-  const existing = findRelease(tag, cli);
+  const recovery = draftId !== undefined;
+  if (recovery) assert.ok(Number.isSafeInteger(draftId) && draftId > 0, 'Invalid reviewed Draft identity');
+  const existing = recovery ? api(`releases/${draftId}`) : findRelease(tag, cli);
+  const notes = readFileSync(path.join(directory, 'RELEASE-NOTES.md'), 'utf8').trim();
+  if (recovery) {
+    assert.equal(existing.id, draftId, 'Reviewed Draft identity changed');
+    assert.equal(existing.tag_name, tag, 'Reviewed Draft tag changed');
+    assert.equal(existing.target_commitish, sha, 'Reviewed Draft targets another source');
+    assert.equal(existing.prerelease, true, 'Reviewed Draft must be a pre-release');
+    assert.equal(existing.body.trim(), notes, 'Reviewed Draft notes differ from the original build');
+    for (const asset of existing.assets) {
+      assert.ok(files.includes(asset.name), 'Unexpected attachment on the reviewed Draft');
+      const expected = fileDigest(path.join(directory, asset.name));
+      assert.equal(asset.digest, `sha256:${expected.sha256}`, 'Existing Draft attachment differs from the original build');
+      assert.equal(asset.size, expected.size, 'Existing Draft attachment size differs');
+      assert.equal(asset.state, 'uploaded', 'Existing Draft attachment has an incomplete upload');
+    }
+  }
   if (existing) assert.equal(existing.draft, true, 'Never overwrite an already public Release');
   if (mode === 'publish') assert.ok(existing, 'publish requires an existing Draft Release');
   if (!existing) {
@@ -79,8 +96,11 @@ export function publishRelease({ directory, version, sha, tag, mode, cli = githu
     return release;
   };
   assert.equal(readRelease().draft, true, 'Never edit or upload to a Release that became public');
-  if (existing && mode === 'draft') cli(['release', 'edit', tag, '--repo', REPOSITORY, '--target', sha, '--prerelease', '--latest=false', '--notes-file', path.join(directory, 'RELEASE-NOTES.md')]);
-  if (mode === 'draft') cli(['release', 'upload', tag, ...files.map(name => path.join(directory, name)), '--repo', REPOSITORY, '--clobber']);
+  if (existing && mode === 'draft' && !recovery) cli(['release', 'edit', tag, '--repo', REPOSITORY, '--target', sha, '--prerelease', '--latest=false', '--notes-file', path.join(directory, 'RELEASE-NOTES.md')]);
+  if (mode === 'draft') {
+    const upload = recovery ? files.filter(name => !existing.assets.some(asset => asset.name === name)) : files;
+    if (upload.length) cli(['release', 'upload', tag, ...upload.map(name => path.join(directory, name)), '--repo', REPOSITORY, ...(recovery ? [] : ['--clobber'])]);
+  }
   const uploaded = readRelease();
   assert.equal(uploaded.draft, true, 'Release became public during attachment upload');
   assert.deepEqual(uploaded.assets.map(asset => asset.name).sort(), files, 'Remote attachment set is incomplete');
@@ -91,7 +111,7 @@ export function publishRelease({ directory, version, sha, tag, mode, cli = githu
   cli(['release', 'download', tag, '--repo', REPOSITORY, '--dir', downloaded]);
   verifyReleaseDirectory(downloaded, { version, sha, mode: artifactMode });
   for (const name of files) assert.deepEqual(fileDigest(path.join(downloaded, name)), fileDigest(path.join(directory, name)), 'Downloaded Draft asset differs from this run');
-  assert.equal(uploaded.body.trim(), readFileSync(path.join(directory, 'RELEASE-NOTES.md'), 'utf8').trim(), 'Remote notes mismatch');
+  assert.equal(uploaded.body.trim(), notes, 'Remote notes mismatch');
   checkTag();
   if (mode === 'publish') {
     const finalDraft = readRelease();

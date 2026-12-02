@@ -55,6 +55,8 @@ Draft jobs are validate → Windows/macOS tests → platform builds → assembly
 
 Build failure, changed tag, missing/extra/empty attachments, dirty CI source, mismatched version/SHA, inconsistent architecture/signing metadata or any hash mismatch stops the process. Missing Apple secrets fail only an explicitly selected Developer ID build; it never silently falls back. Public promotion downloads all Draft attachments and verifies the complete set, digest list, provenance and notes again. Recovery is an explicit rerun against the same tag, not a moved tag or automatic attachment deletion.
 
+If GitHub created the Draft but omitted it from the REST list, the [release recovery workflow](../.github/workflows/release-recovery.yml) uses the confirmed Draft ID and the original tag build artifact. It checks the tag, successful CI and completed platform build jobs before uploading only missing attachments. Verify the Draft downloads before dispatching recovery in publish mode, which rechecks the downloaded bytes against the original assembly.
+
 The default `build-macos-adhoc` job uses no environment or Apple secrets in either dry-run or Draft mode. Optional `macos_signing=developer-id` selects the protected `build-macos` job and its `release` environment. The final Release job needs only its scoped Actions token; public promotion requires an explicit maintainer-authorized publish dispatch. No Apple or repository environment setup is needed for the default release.
 
 ## Local verification and packages

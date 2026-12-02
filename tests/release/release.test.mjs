@@ -8,6 +8,7 @@ import { checkReleaseVersion, ROOT } from '../../scripts/check-release-version.m
 import { APPLE_SECRET_NAMES, assetNames, releaseRequest, requireAppleCredentials } from '../../scripts/release-policy.mjs';
 import { assembleRelease, assertWindowsGuiApplication, fileDigest, peArchitecture, verifyReleaseDirectory } from '../../scripts/release-artifacts.mjs';
 import { findRelease, findCreatedRelease, publishRelease } from '../../scripts/publish-release.mjs';
+import { recoverySource } from '../../scripts/recover-release.mjs';
 import Ajv from 'ajv';
 
 const sha = 'a'.repeat(40), version = '0.1.0';
@@ -369,6 +370,74 @@ test('new Draft visibility retries only bounded reads and never swallows API err
   assert.throws(() => findCreatedRelease('v0.1.0', () => { reads++; return '[]'; }, () => {}), /bounded visibility/);
   assert.equal(reads, 5);
   assert.throws(() => findCreatedRelease('v0.1.0', () => { throw Error('API authorization failed'); }, () => { throw Error('must not wait'); }), /API authorization/);
+});
+
+test('Draft recovery binds the failed upload, successful platform jobs and the same release ID', () => {
+  const tag = 'v0.1.0', repo = 'Arcueid77/CopilotBYOKManager';
+  const args = { tag, ciRun: '11', draftRun: '22', draftId: '42' };
+  const jobs = (...names) => ({ jobs: names.map(name => ({ name, conclusion: name === 'publish-release' ? 'failure' : 'success' })) });
+  const run = { head_sha: sha, repository: { full_name: repo }, status: 'completed', event: 'push' };
+  const artifactName = `release-draft-${sha}`;
+  const records = {
+    [`git/ref/tags/${tag}`]: { object: { type: 'commit', sha } },
+    'actions/runs/11': { ...run, id: 11, head_branch: 'main', path: '.github/workflows/ci.yml', conclusion: 'success' },
+    'actions/runs/11/jobs': jobs('checks (ubuntu-latest)', 'checks (windows-latest)', 'checks (macos-latest)'),
+    'actions/runs/22': { ...run, id: 22, head_branch: tag, path: '.github/workflows/release.yml', conclusion: 'failure' },
+    'actions/runs/22/jobs': jobs('validate', 'test (windows-latest)', 'test (macos-15)', 'build-windows', 'build-macos-adhoc', 'assemble-release', 'publish-release'),
+    'actions/runs/22/artifacts': { artifacts: [{ name: artifactName, expired: false, digest: `sha256:${'b'.repeat(64)}` }] },
+    'releases/42': { id: 42, tag_name: tag, target_commitish: sha, draft: true, prerelease: true },
+    graphql: { data: { repository: { release: { databaseId: 42, isDraft: true } } } },
+  };
+  const read = data => args => JSON.stringify(data[args[1] === 'graphql' ? 'graphql' : args[1].slice(`repos/${repo}/`.length)]);
+  assert.deepEqual(recoverySource(args, read(records)), { sha, artifactName, releaseId: 42 });
+  for (const change of [
+    copy => { copy['actions/runs/22'].head_sha = 'c'.repeat(40); },
+    copy => { copy['actions/runs/22/jobs'].jobs.find(job => job.name === 'build-windows').conclusion = 'failure'; },
+    copy => { copy['actions/runs/22/artifacts'].artifacts[0].expired = true; },
+    copy => { copy['releases/42'].draft = false; },
+    copy => { copy.graphql.data.repository.release.databaseId = 43; },
+  ]) {
+    const copy = structuredClone(records);
+    change(copy);
+    assert.throws(() => recoverySource(args, read(copy)));
+  }
+  assert.throws(() => recoverySource({ ...args, draftRun: '../wrong' }, read(records)), /numeric GitHub ID/);
+});
+
+test('recovery of a reviewed Draft uploads only missing original files and rejects changed attachments', t => {
+  const config = fixture(t); assembleRelease(config);
+  const files = readdirSync(config.output).sort();
+  const downloads = path.join(config.root, 'downloads'); mkdirSync(downloads);
+  const remote = name => {
+    const info = fileDigest(path.join(config.output, name));
+    return { name, digest: `sha256:${info.sha256}`, size: info.size, state: 'uploaded' };
+  };
+  let assets = [remote(files[0])];
+  let uploaded = false;
+  const cli = args => {
+    if (args[0] === 'api') {
+      if (args[1].includes('/git/')) return JSON.stringify({ object: { type: 'commit', sha } });
+      assert.match(args[1], /\/releases\/42$/);
+      return JSON.stringify({ id: 42, tag_name: 'v0.1.0', draft: true, prerelease: true, target_commitish: sha,
+        body: readFileSync(path.join(config.output, 'RELEASE-NOTES.md'), 'utf8'), assets });
+    }
+    if (args[1] === 'upload') {
+      assert.ok(!args.includes('--clobber'));
+      assert.deepEqual(args.slice(3, args.indexOf('--repo')).map(file => path.basename(file)), files.slice(1));
+      uploaded = true;
+      assets = files.map(remote);
+    } else if (args[1] === 'download') {
+      for (const name of files) copyFileSync(path.join(config.output, name), path.join(downloads, name));
+    } else assert.fail('Recovery attempted to create or edit a Draft');
+    return '';
+  };
+  const options = { directory: config.output, version, sha, tag: 'v0.1.0', mode: 'draft', cli, downloadDirectory: downloads, draftId: 42 };
+  publishRelease(options);
+  assert.equal(uploaded, true);
+  uploaded = false;
+  assets[0].digest = 'sha256:' + 'c'.repeat(64);
+  assert.throws(() => publishRelease(options), /attachment differs from the original build/);
+  assert.equal(uploaded, false);
 });
 
 test('delayed Draft visibility creates and uploads once and refuses a newly public release', t => {
