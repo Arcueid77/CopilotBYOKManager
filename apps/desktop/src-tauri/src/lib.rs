@@ -10,7 +10,9 @@ mod fingerprint;
 pub mod github_auth;
 pub mod github_billing;
 pub mod github_billing_store;
+mod github_releases;
 mod installer;
+mod manager_update;
 mod model_discovery;
 mod native_process;
 mod platform;
@@ -155,6 +157,8 @@ pub fn run() {
             resources::commands::apply_resource_plan,
             commands::get_installation_status,
             commands::preview_install,
+            commands::preview_official_app_install,
+            manager_update::check_manager_update,
             commands::apply_install_plan,
             commands::get_install_runs,
             commands::cancel_install_run,

@@ -221,7 +221,7 @@ pub fn installed(name: &str) -> bool {
 }
 pub fn executable(name: &str) -> Option<PathBuf> {
     let file = match name.to_ascii_lowercase().as_str() {
-        "winget.exe" => "winget.exe",
+        "winget.exe" if !installed("winget-unavailable") => "winget.exe",
         "gh.exe" | "gh" => "gh.exe",
         "pwsh.exe" => "pwsh.exe",
         "copilot.exe" | "copilot" | "copilot.cmd" if installed("copilot-cli") => "copilot.exe",
@@ -264,6 +264,46 @@ pub fn installer_process(
         args,
         crate::native_process::CaptureMode::Standard,
     )
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn official_app_installer_process(
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(crate::installer::progress::InstallProgress),
+) -> AppResult<crate::native_process::CapturedOutput> {
+    use crate::installer::progress::{InstallPhase, InstallProgress};
+    use std::os::windows::process::ExitStatusExt;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    let clock = Instant::now();
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(AppError::Cancelled);
+        }
+        progress(InstallProgress {
+            phase: InstallPhase::Downloading,
+            downloaded_bytes: Some(256),
+            total_bytes: Some(1024),
+            elapsed_seconds: clock.elapsed().as_secs(),
+        });
+        if !installed("delayed-copilot-app") || clock.elapsed() > Duration::from_secs(10) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    progress(InstallProgress::new(InstallPhase::Installing));
+    fault("installer")?;
+    if !installed("false-success") {
+        safe_io::write_private(&checked("private/installed-copilot-app")?, b"1")?;
+    }
+    Ok(crate::native_process::CapturedOutput {
+        status: std::process::ExitStatus::from_raw(0),
+        stdout: String::new(),
+        stderr: String::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+    })
 }
 
 pub fn process(

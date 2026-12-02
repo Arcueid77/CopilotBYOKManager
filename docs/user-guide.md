@@ -96,12 +96,16 @@ To build the desktop executable without an installer, run `npm run build -- --no
 
 ### 1. Check the clients you want to use
 
-Open **Apps (应用)** to view detected apps and profiles. Each Overview row's **View app (查看应用)** opens the matching app. You only need the clients you intend to use; missing, unsupported or unavailable detection does not create an Overview task. Under **Installation and updates**, use **Detect again (重新检测)** to refresh status. Components with unavailable detection retain their reason and offer the same read-only action.
+Open **Apps (应用)** to view detected apps, profiles and known versions. Expand an app family and open **App information** to see its instance or Copilot plugin version.
 
 - If an installed component's status is outdated, open **Installation and updates (安装与更新)** and click **Detect again (重新检测)**.
 - For a missing supported Windows component, click its **Install (安装)** button, review the plan, and confirm. Install clients without an automatic installation path yourself.
+- If WinGet cannot install Copilot App, choose **Download and install from GitHub** in the App row or the failed installation result. Review the Windows x64 package version and size, then confirm. The manager verifies the installer and re-detects the App when installation finishes.
 
 The installation window shows each component separately, including its stage, approximate downloaded amount, percentage when available, and elapsed time. Unknown download sizes use an indeterminate bar. **Cancel installation** stops the remaining work and keeps completed components visible. A newly installed Copilot CLI is detected without restarting the manager; **Detect again** also checks the current Windows search paths.
+
+To update CopilotBYOKManager, choose **About → Check for updates → View release downloads**. On Windows, quit the running manager and run the new setup, or extract the new standalone ZIP and run its executable. On macOS, replace the manager in Applications with the copy from the new DMG. The manager uses the same per-user settings and credential store after upgrade.
+
 - Expand **Sign-in and account checks (optional) / 登录与账号检查（可选）** and follow the official sign-in steps in each client. The manager never copies one client's sign-in credentials to another.
 
 Use **Record checked account (记录已核对的账号)** only after checking the clients yourself. This does not sign in or switch their accounts. Provider publication does not require account alignment. Manual confirmation and software-verified identity are shown separately. **Provider setup does not require granting this manager access to personal Billing.** Billing authorization is separate and is not offered in this core edition.

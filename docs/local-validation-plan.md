@@ -57,6 +57,8 @@ A 的既有浏览器套件使用现有 Playwright。自动查找 Codex 的捆绑
 
 B 使用 WebdriverIO 直接连接 Microsoft Edge WebDriver，启动 CopilotBYOKManager 的 WebView2，未启用内嵌 WebDriver 插件，也不要求安装 tauri-driver。驱动与 WebView2 版本必须匹配，失败记录 BLOCKED_DRIVER，不降级成 mock。[Microsoft 官方 WebView2 WebDriver 说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webdriver)
 
+0.4 升级测试通过 `tests/native-e2e/installer-upgrade.mjs` 运行。依次传入 v0.3.0 和 v0.4.0 的 `local-e2e` EXE、匹配的 Edge WebDriver，以及证据目录。脚本先在同一隔离目录启动旧版并保存设置，再正常退出并启动新版。WebDriver 附加到各自的回环调试端口，两版共用持久化的 WebView 用户目录。脚本随后核对更新入口、备用安装计划、取消、失败与重新检测。
+
 本机驱动启动时会把附着的 WebView 导航到 `about:blank`。驱动封装记录初始 URL，再导航到应用编译的 `http://tauri.localhost` 资源协议，等待真实导航栏和 IPC；页面、handler、数据库均来自 EXE。此证据说明“经 WebDriver 启动和加载应用”，不替代独立的安装后双击/开始菜单启动验收。
 
 ## B 的隔离实现

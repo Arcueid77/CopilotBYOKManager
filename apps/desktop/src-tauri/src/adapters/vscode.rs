@@ -126,6 +126,7 @@ pub fn discover_targets() -> AppResult<Vec<ClientTarget>> {
 
     if targets.is_empty() {
         targets.push(ClientTarget {
+            version: None,
             id: "vscode:not-installed".to_string(),
             kind: ClientKind::VsCodeCopilot,
             name: "VS Code Copilot".to_string(),
@@ -562,6 +563,7 @@ fn make_target(
         "Default profile language-model catalog".to_string()
     };
     ClientTarget {
+        version: None,
         id,
         kind: ClientKind::VsCodeCopilot,
         name,
@@ -808,6 +810,7 @@ mod tests {
 
     fn target_for(path: &Path) -> ClientTarget {
         ClientTarget {
+            version: None,
             id: "vscode:stable:default".to_string(),
             kind: ClientKind::VsCodeCopilot,
             name: "Visual Studio Code · Default".to_string(),

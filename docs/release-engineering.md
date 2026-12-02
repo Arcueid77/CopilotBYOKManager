@@ -1,6 +1,6 @@
-# Release engineering for the v0.3 core configuration edition
+# Release engineering for the v0.4 core configuration edition
 
-The v0.3.0 pre-release adds cross-client change detection, redacted publication previews, batch updates and single-target retry. The Windows x64 Copilot App participates through its opt-in experimental sync.
+The v0.4.0 candidate shows detected client versions, offers a reviewed Copilot App download on Windows x64, and adds a release check on About.
 
 The maintainer's **2026-10-17 decision permits publication without publisher signing or completed manual acceptance**, and requests feature/download notes without signing or acceptance notices. Automated checks, exact source/package provenance and native safety contracts remain required. The scope is Overview / Providers / Apps / About; hidden Usage, Billing and Resources stay retained and unmounted. See [release criteria (中文)](release-criteria.md) and [specification §21](mvp-implementation-spec.md#21-final-acceptance).
 
@@ -113,14 +113,14 @@ gh workflow run release.yml --ref main -f ref=main -f platform=all -f mode=dry-r
 gh workflow run release.yml --ref main -f ref=<FULL_REVIEWED_SHA> -f platform=macos -f mode=dry-run
 
 # Only after version alignment and approval to create/push the actual tag:
-git tag -a v0.3.0 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.3.0"
-git push origin v0.3.0
+git tag -a v0.4.0 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.4.0"
+git push origin v0.4.0
 
 # A tag push defaults to Draft. Explicitly rerun/update a Draft if needed:
-gh workflow run release.yml --ref main -f ref=v0.3.0 -f platform=all -f mode=draft
+gh workflow run release.yml --ref main -f ref=v0.4.0 -f platform=all -f mode=draft
 
 # After verifying the Draft files, with maintainer publication authorization:
-gh workflow run release.yml --ref main -f ref=v0.3.0 -f platform=all -f mode=publish
+gh workflow run release.yml --ref main -f ref=v0.4.0 -f platform=all -f mode=publish
 ```
 
 Download and inspect Draft assets, SHA256SUMS and metadata before promotion. Update the [release notes template](release-notes-template.md) **before tagging**. Internal evidence stays truthful; release notes need no signing or acceptance notices. The workflow does not change repository settings or create Apple credentials. Stable/Latest promotion remains a separate maintainer decision.

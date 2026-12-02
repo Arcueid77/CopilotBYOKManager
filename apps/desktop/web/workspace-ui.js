@@ -61,6 +61,10 @@
   function identity(group, detail = tr("{0} 个实例", group.members.length)) {
     return `<div class="app-identity"><span class="app-icon ${escape(group.id)}">${icon(group.icon)}</span><div><strong>${escape(group.name)}</strong><span>${escape(detail)}</span></div></div>`;
   }
+  function groupIdentity(group) {
+    const version = group.members.length === 1 && group.members[0].version;
+    return identity(group, version ? tr("版本 {0}", version) : undefined);
+  }
   function summary(group, snapshot, data) {
     if (group.members.length === 1) return `<div class="current-source">${manager.currentSources(group.members[0], snapshot, data, true)}</div>`;
     const count = group.members.filter(client => clients.configurationState(client, snapshot, data).state === "configured").length;
@@ -85,7 +89,7 @@
     return `<button class="button small" data-action="refresh">${tr("重新检测")}</button>`;
   }
   function groupHeader(group, snapshot, data, native, open) {
-    return `${identity(group)}${summary(group, snapshot, data)}${pill(group, snapshot, data)}${mainAction(group, snapshot, data, native)}<button class="icon-button app-expand" data-action="toggle-app-group" data-id="${escape(group.id)}" aria-expanded="${open}" aria-controls="instances-${escape(group.id)}" aria-label="${tr("查看 {0} 的实例", escape(group.name))}">${icon("arrow")}</button>`;
+    return `${groupIdentity(group)}${summary(group, snapshot, data)}${pill(group, snapshot, data)}${mainAction(group, snapshot, data, native)}<button class="icon-button app-expand" data-action="toggle-app-group" data-id="${escape(group.id)}" aria-expanded="${open}" aria-controls="instances-${escape(group.id)}" aria-label="${tr("查看 {0} 的实例", escape(group.name))}">${icon("arrow")}</button>`;
   }
   function appRows(snapshot, data, native, expanded, renderInstance) {
     return `${updateSummary(snapshot)}<div class="surface apps-list">${groups(snapshot).map(group => {
@@ -144,6 +148,7 @@
         ${guide && !providerAction ? `<button class="button ghost small" data-action="client-guide" data-id="${id}">${tr("配置指引")}</button>` : ""}
         ${install && native ? `<button class="button small" data-action="show-installation">${tr("安装与更新")}</button>` : ""}
         <details class="app-details"><summary>${tr("应用信息")}</summary>
+          ${client.version ? `<p class="manager-meta">${tr("版本 {0}", escape(client.version))}</p>` : ""}
           ${state.sources.length && state.sources.every(source => source.legacyComparison === "matchesSaved") ? `<p class="manager-meta">${tr("端点和模型与已保存的设置一致。下次发布会建立密钥版本基准。")}</p>` : ""}
           ${client.detail ? `<p class="manager-meta">${escape(client.detail)}</p>` : ""}
           ${client.diagnostic && client.diagnostic !== client.detail ? `<p class="manager-meta">${escape(client.diagnostic)}</p>` : ""}

@@ -244,6 +244,20 @@ pub async fn preview_install(
     .await
 }
 
+#[tauri::command]
+pub async fn preview_official_app_install(
+    state: State<'_, ManagedState>,
+) -> Result<InstallPlan, String> {
+    let state = state.inner().clone();
+    native_job(move || {
+        state
+            .install_plans()
+            .and_then(|mut plans| plans.preview_official_app())
+            .map_err(command_error)
+    })
+    .await
+}
+
 #[tauri::command(rename_all = "camelCase")]
 pub async fn apply_install_plan(
     state: State<'_, ManagedState>,

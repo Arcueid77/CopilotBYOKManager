@@ -209,6 +209,7 @@ fn protocols_headers_limits_and_local_no_key_are_projected_without_default_selec
     local.models[0].capabilities.tool_calling = Some(false);
     assert!(prepare_at(&path, &local, None, "owner", &[], false).is_err());
     let target = crate::domain::ClientTarget {
+        version: None,
         id: "fixture-cli".into(),
         kind: crate::domain::ClientKind::CopilotCli,
         name: "CLI fixture".into(),
@@ -281,6 +282,7 @@ fn projected_fingerprint_uses_registry_after_bytes_and_external_edits_invalidate
         use crate::domain::{ClientKind, ClientStatus, ClientTarget};
         let c = connection("a");
         let target = ClientTarget {
+            version: None,
             id: "copilot-cli:user-environment".into(),
             kind: ClientKind::CopilotCli,
             name: "Fixture CLI".into(),

@@ -16,6 +16,7 @@ pub fn discover_target() -> ClientTarget {
     let path = installation_path();
     let detected = path.is_some();
     ClientTarget {
+        version: path.as_deref().and_then(observed_version),
         id: "github-copilot-app:local".to_string(),
         kind: ClientKind::GithubCopilotApp,
         name: "GitHub Copilot app".to_string(),
@@ -33,6 +34,46 @@ pub fn discover_target() -> ClientTarget {
             ClientStatus::NotInstalled
         },
         diagnostic: None,
+    }
+}
+
+fn observed_version(path: &std::path::Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        crate::installer::app_version(path).ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::{ffi::OsStr, path::Path, time::Duration};
+        let plist = path.join("Contents/Info.plist");
+        crate::safe_file::ensure_regular_or_missing(&plist).ok()?;
+        if plist.metadata().ok()?.len() > 128 * 1024 {
+            return None;
+        }
+        let output = crate::native_process::run_capture_bounded(
+            Path::new("/usr/bin/plutil"),
+            &[
+                OsStr::new("-extract"),
+                OsStr::new("CFBundleShortVersionString"),
+                OsStr::new("raw"),
+                OsStr::new("-o"),
+                OsStr::new("-"),
+                plist.as_os_str(),
+            ],
+            Duration::from_secs(2),
+            1024,
+        )
+        .ok()?;
+        let version = output.stdout.trim();
+        (output.status.success()
+            && !output.stdout_truncated
+            && super::version::release_number(version).is_some())
+        .then(|| version.to_owned())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = path;
+        None
     }
 }
 

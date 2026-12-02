@@ -72,15 +72,18 @@ test('the real core shell renders all four routes while optional metadata is sti
 
 test('explicit detail expansion starts its probe; language redraw does not repeat that probe', async () => {
   const { elements, calls, route } = shell(); await tick(); await tick(); route('clients');
-  const section = { id: 'account-details', open: true, isConnected: true };
-  const target = { closest: selector => selector.includes('> summary') ? { parentElement: section } : null };
-  elements.content.listeners.click[0]({ target });
-  elements.content.listeners.toggle[0]({ target: section });
+  for (const id of ['account-details', 'installation-details']) {
+    const section = { id, open: true, isConnected: true };
+    elements.content.listeners.toggle[0]({ target: section });
+  }
   await tick(); await tick();
   assert.equal(calls.filter(command => command === 'get_setup_status').length, 1);
+  assert.equal(calls.filter(command => command === 'get_installation_status').length, 1);
   const before = calls.length;
   elements['interface-language'].value = 'en';
   elements['interface-language'].listeners.change[0](); await tick();
+  elements.content.listeners.toggle[0]({ target: { id: 'installation-details', open: true, isConnected: true } });
+  await tick();
   assert.ok(calls.slice(before).every(command => command === 'set_tray_locale'));
   assert.equal(elements.content.dataset.route, 'clients');
 });

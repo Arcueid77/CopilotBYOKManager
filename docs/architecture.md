@@ -338,7 +338,9 @@ The frontend never supplies a shell command.
 
 ### Supported MVP path
 
-Windows 11 x64 is the primary acceptance platform. The implemented path uses pinned package-manager plans with reviewed identity checks. The direct GitHub Copilot app asset fallback remains unimplemented; if added, it must use the official release API and strict asset-name/architecture policy, bounded size, redirects, authoritative digest when available and Authenticode publisher checks. See [hardening](hardening-handoff.md) for the exact current package policy.
+Windows 11 x64 is the primary acceptance platform. WinGet and the explicit Copilot App fallback use reviewed native plans. The fallback binds the release asset ID and its manifest-pinned byte count and SHA-256, then checks the GitHub Authenticode publisher on a write-protected file handle before launch. See [installer support](installer-support.md) for the exact policy.
+
+The About page requests the manager's public release list on demand. Native code compares numeric versions with the running application version and selects a public release with the appropriate installer. The renderer builds the release URL from a validated version and the fixed project repository.
 
 An exit code is not success. Re-run discovery and verify the component identity/version. Bulk installation reports one result per component; partial remains partial. No automatic uninstall or downgrade is performed as rollback.
 

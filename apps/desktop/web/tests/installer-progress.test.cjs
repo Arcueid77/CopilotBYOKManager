@@ -35,21 +35,27 @@ test('the result dialog displays the typed cause and retry opens a fresh reviewe
   const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{parse}=require('acorn');
   const source=fs.readFileSync(path.join(__dirname,'../installer-ui.js'),'utf8');
   const nodes=parse(source,{ecmaVersion:'latest'}).body[0].expression.callee.body.body;
-  const fn=nodes.find(n=>n.type==='FunctionDeclaration'&&n.id.name==='showResultModal');
+  const names = new Set(['showResultModal', 'appFallbackAvailable', 'officialDownloadButton']);
+  const functions = nodes.filter(n => n.type === 'FunctionDeclaration' && names.has(n.id.name));
   for(const locale of ['en','zh-CN']) {
     i18n.setLocale(locale,{persist:false});
     const calls=[],retry={dataset:{installRetry:'github-copilot-app'},addEventListener(name,fn){this[name]=fn;}};
     const root={innerHTML:'',querySelectorAll(selector){return selector==='[data-install-retry]'?[retry]:[];}};
-    const context=vm.createContext({tr:i18n.t,modalRoot:root,isDesktop:true,activeInstall:false,componentOrder:['github-copilot-app'],
+    const context=vm.createContext({tr:i18n.t,modalRoot:root,isDesktop:true,activeInstall:false,loading:false,
+      appComponent:'github-copilot-app',componentOrder:['github-copilot-app'],
       dialog:()=>({prepare:()=>true,mount(){}}),escapeHtml:v=>String(v).replaceAll('<','&lt;').replaceAll('>','&gt;'),
       componentName:()=> 'Copilot App',statusLabel:v=>v,statusClass:()=> 'error',
-      window:{CopilotBYOKManagerInstallProgress:ui},closeModal:()=>calls.push('close'),preview:ids=>calls.push(ids)});
-    vm.runInContext(source.slice(fn.start,fn.end),context);
-    context.showResultModal({results:[{componentId:'github-copilot-app',status:'failed',failureKind:'nameResolution',detail:'<native diagnostic>'}]});
+      window:{CopilotBYOKManagerInstallProgress:ui},closeModal:()=>calls.push('close'),previewInstall:ids=>calls.push(ids)});
+    vm.runInContext(functions.map(fn => source.slice(fn.start,fn.end)).join('\n'),context);
+    const result = {results:[{componentId:'github-copilot-app',status:'failed',failureKind:'nameResolution',detail:'<native diagnostic>'}]};
+    context.showResultModal({...result, observations: [{ id: 'github-copilot-app', status: 'missing' }]});
     assert.match(root.innerHTML,locale==='en'?/server name.*resolved/:/无法解析下载服务器/);
+    assert.match(root.innerHTML, /data-install-action="official-app"/);
     assert.doesNotMatch(root.innerHTML,/<native diagnostic>/);
     retry.click();assert.equal(calls[0],'close');assert.deepEqual(Array.from(calls[1]),['github-copilot-app']);
     retry.dataset.installRetry='unreviewed';retry.click();assert.equal(calls.length,2);
+    context.showResultModal({...result, observations: [{ id: 'github-copilot-app', status: 'ready' }]});
+    assert.doesNotMatch(root.innerHTML, /data-install-action="official-app"/);
   }
   i18n.setLocale('zh-CN',{persist:false});
 });

@@ -1,6 +1,6 @@
 /// Parse a stable major.minor.patch release. Package classifiers are parsed by
 /// the adapter that owns them.
-pub(super) fn release_number(text: &str) -> Option<[u32; 3]> {
+pub(crate) fn release_number(text: &str) -> Option<[u32; 3]> {
     if text.len() > 32 {
         return None;
     }

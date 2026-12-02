@@ -100,6 +100,22 @@
     select.disabled = windowSettingsBusy || data.windowBehavior?.preferencesAvailable !== true || data.windowBehavior?.trayAvailable !== true;
     content.querySelector("[data-window-explanation]").textContent = window.CopilotBYOKManagerCore.windowBehaviorDescription(data, isDesktop);
   }
+  async function checkManagerUpdate() {
+    if (!isDesktop || data.managerUpdate?.status === "checking") return;
+    const updatePanel = () => {
+      const panel = content.querySelector("[data-manager-update]");
+      if (panel) panel.innerHTML = window.CopilotBYOKManagerCore.managerUpdate(data.managerUpdate, true);
+    };
+    data.managerUpdate = { status: "checking" };
+    updatePanel();
+    try {
+      const result = await invokeNative("check_manager_update");
+      data.managerUpdate = { status: "done", availableVersion: result.availableVersion };
+    } catch {
+      data.managerUpdate = { status: "failed" };
+    }
+    updatePanel();
+  }
   let installationExpanded = false, accountsExpanded = false;
   let environmentLoading = false, accountsLoading = false;
   const sectionLoader = window.CopilotBYOKManagerLoader.create({ invoke, data, onSettled(key) {
@@ -1317,12 +1333,6 @@
   });
 
   content.addEventListener("click", (event) => {
-    const section = event.target.closest("#installation-details > summary, #account-details > summary")?.parentElement;
-    if (section) queueMicrotask(() => {
-      if (!section.isConnected || !section.open) return;
-      if (section.id === "installation-details") void loadEnvironment();
-      else void loadAccounts();
-    });
     const help = event.target.closest("[data-help-link]");
     if (help && isDesktop) {
       event.preventDefault();
@@ -1352,6 +1362,14 @@
     if (appSync.handle(action.dataset.action, action.dataset.id)) return;
     const connection = snapshot?.connections.find((item) => item.id === action.dataset.id);
     switch (action.dataset.action) {
+      case "check-manager-update":
+        void checkManagerUpdate();
+        break;
+      case "open-manager-release": {
+        const url = window.CopilotBYOKManagerCore.managerReleaseUrl(data.managerUpdate);
+        if (isDesktop && url) void invokeNative("plugin:opener|open_url", { url, with: null }).catch(error => showToast(error?.message ?? String(error), "error"));
+        break;
+      }
       case "publish-config": openDeployment(); break;
       case "publish-family": {
         const group = workspace.groups(snapshot).find(group => group.id === action.dataset.id);
@@ -1535,11 +1553,16 @@
   });
   refreshButton.addEventListener("click", refresh);
   content.addEventListener("toggle", event => {
+    if (!event.target.isConnected) return;
     if (event.target.id === "installation-details") {
+      const wasExpanded = installationExpanded;
       installationExpanded = event.target.open;
+      if (installationExpanded && !wasExpanded) void loadEnvironment();
     }
     if (event.target.id === "account-details") {
+      const wasExpanded = accountsExpanded;
       accountsExpanded = event.target.open;
+      if (accountsExpanded && !wasExpanded) void loadAccounts();
     }
   }, true);
 

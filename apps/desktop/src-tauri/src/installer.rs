@@ -19,6 +19,8 @@ pub(crate) mod failure;
 pub(crate) mod history;
 #[cfg(windows)]
 pub(crate) mod identity;
+#[cfg(any(all(windows, target_arch = "x86_64"), test))]
+mod official_app;
 pub(crate) mod progress;
 #[cfg(windows)]
 mod source;
@@ -57,6 +59,7 @@ pub struct InstallComponentObservation {
 pub enum InstallStrategy {
     WingetPackage,
     VsCodeExtension,
+    OfficialAppDownload,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +75,8 @@ pub struct InstallOperation {
     pub version: Option<String>,
     pub architecture: String,
     pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,21 +136,49 @@ pub struct InstallPlanStore {
 
 impl InstallPlanStore {
     pub fn preview(&mut self, requested_component_ids: Vec<String>) -> AppResult<InstallPlan> {
+        self.preview_with(requested_component_ids, false)
+    }
+
+    pub fn preview_official_app(&mut self) -> AppResult<InstallPlan> {
+        if !cfg!(all(windows, target_arch = "x86_64")) {
+            return Err(AppError::Unsupported(
+                "The official Copilot App download is available on Windows x64".into(),
+            ));
+        }
+        self.preview_with(vec![COMPONENT_COPILOT_APP.into()], true)
+    }
+
+    fn preview_with(
+        &mut self,
+        requested_component_ids: Vec<String>,
+        official_app: bool,
+    ) -> AppResult<InstallPlan> {
         self.purge_expired();
         if self.plans.len() >= 16 {
             return Err(AppError::InvalidInput(
                 "Too many pending plans; wait for expiry or apply an existing plan".into(),
             ));
         }
-        let observations = discover_components();
         let requested = canonical_component_ids(&requested_component_ids)?;
+        let observations = relevant_observations(&requested);
         let mut operations = Vec::new();
         for component_id in &requested {
             let observation = observation(&observations, component_id)?;
             if !requires_install(observation.status)? {
                 continue;
             }
-            operations.push(operation_for(component_id)?);
+            let mut operation = operation_for(component_id)?;
+            if official_app {
+                operation.strategy = InstallStrategy::OfficialAppDownload;
+                operation.source = "GitHub Releases · github/app".into();
+                operation.description =
+                    "Download and install the reviewed GitHub Copilot App package".into();
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                {
+                    operation.download_bytes = Some(official_app::SIZE);
+                }
+            }
+            operations.push(operation);
         }
         operations.sort_by_key(|operation| operation_rank(&operation.component_id));
         let executable_bindings = executable_bindings(&requested, &operations)?;
@@ -179,7 +212,7 @@ impl InstallPlanStore {
 
     pub fn consume(&mut self, plan_id: &str) -> AppResult<InstallPlan> {
         let stored = self.take(plan_id)?;
-        let current = discover_components();
+        let current = relevant_observations(&stored.plan.requested_component_ids);
         for component_id in &stored.plan.requested_component_ids {
             let before = stored
                 .observation_fingerprints
@@ -217,6 +250,16 @@ impl InstallPlanStore {
         self.plans
             .retain(|_, stored| stored.plan.expires_at >= now && stored.deadline > monotonic_now);
     }
+}
+
+// Checking only the App should not wait for an unrelated CLI version probe.
+fn relevant_observations(requested: &[String]) -> Vec<InstallComponentObservation> {
+    #[cfg(windows)]
+    if requested.len() == 1 && requested[0] == COMPONENT_COPILOT_APP {
+        return vec![discover_app()];
+    }
+    let _ = requested;
+    discover_components()
 }
 
 pub fn discover_components() -> Vec<InstallComponentObservation> {
@@ -273,7 +316,6 @@ pub fn execute_plan(
 fn discover_windows_components() -> Vec<InstallComponentObservation> {
     let code = vscode_install::find_executable();
     let copilot = crate::adapters::copilot_cli::discovery::executable();
-    let app = github_app::installation_path();
     let cli = code.as_deref().map(VsCodeCli::resolve);
     let extension = match cli.as_ref() {
         None => extension_observation(Ok(None)),
@@ -312,13 +354,18 @@ fn discover_windows_components() -> Vec<InstallComponentObservation> {
                 version: None,
             },
         },
-        verified_observation(
-            COMPONENT_COPILOT_APP,
-            "GitHub Copilot app",
-            app,
-            app_version,
-        ),
+        discover_app(),
     ]
+}
+
+#[cfg(windows)]
+fn discover_app() -> InstallComponentObservation {
+    verified_observation(
+        COMPONENT_COPILOT_APP,
+        "GitHub Copilot app",
+        github_app::installation_path(),
+        app_version,
+    )
 }
 
 fn requires_install(status: InstallComponentStatus) -> AppResult<bool> {
@@ -411,6 +458,7 @@ fn operation_for(component_id: &str) -> AppResult<InstallOperation> {
             .then(|| catalog::package(component_id).map(|p| p.version.to_string()))
             .transpose()?,
         architecture: "x64".into(),
+        download_bytes: None,
         dependencies: if strategy == InstallStrategy::WingetPackage {
             catalog::package(component_id)?
                 .dependencies
@@ -591,7 +639,7 @@ fn valid_version(text: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn app_version(path: &Path) -> AppResult<String> {
+pub(crate) fn app_version(path: &Path) -> AppResult<String> {
     let product = identity::product(path)?;
     if product.product != "GitHub Copilot" || !valid_version(&product.version) {
         return Err(AppError::Unsupported(
@@ -646,6 +694,13 @@ fn executable_bindings(
                 crate::native_process::fingerprint_regular_file(&path)?,
             );
             bindings.insert("winget-source".into(), source::observe(&path, None)?);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if operations
+            .iter()
+            .any(|o| o.strategy == InstallStrategy::OfficialAppDownload)
+        {
+            bindings.insert("official-app-release".into(), official_app::review()?);
         }
         Ok(bindings)
     }
@@ -784,7 +839,7 @@ fn apply_windows_plan(
             &operation.component_id,
             self::progress::InstallProgress::new(self::progress::InstallPhase::Preparing),
         );
-        let before = discover_windows_components();
+        let before = relevant_observations(&plan.requested_component_ids);
         if observation(&before, &operation.component_id)?.status == InstallComponentStatus::Ready {
             record_result(
                 &mut results,
@@ -813,6 +868,18 @@ fn apply_windows_plan(
         }
 
         let output = match operation.strategy {
+            InstallStrategy::OfficialAppDownload => {
+                #[cfg(target_arch = "x86_64")]
+                {
+                    official_app::install(cancel, &mut |update| {
+                        telemetry(&operation.component_id, update)
+                    })
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                Err(AppError::Unsupported(
+                    "The reviewed installer requires Windows x64".into(),
+                ))
+            }
             InstallStrategy::WingetPackage => {
                 let Some(winget) = winget.as_deref() else {
                     record_result(
@@ -892,9 +959,13 @@ fn apply_windows_plan(
             &operation.component_id,
             self::progress::InstallProgress::new(self::progress::InstallPhase::Verifying),
         );
-        let after = discover_windows_components();
+        let after = relevant_observations(&plan.requested_component_ids);
         let verified =
             observation(&after, &operation.component_id)?.status == InstallComponentStatus::Ready;
+        #[cfg(target_arch = "x86_64")]
+        let verified = verified
+            && (operation.strategy != InstallStrategy::OfficialAppDownload
+                || official_app::verified_installed());
         let output = match output {
             Ok(output) => output,
             Err(error) => {

@@ -107,6 +107,7 @@ pub fn discover_target() -> ClientTarget {
     let executable = resolved.ok().flatten();
     let detected = executable.is_some();
     ClientTarget {
+        version: None,
         id: "copilot-cli:user-environment".to_string(),
         kind: ClientKind::CopilotCli,
         name: "GitHub Copilot CLI".to_string(),

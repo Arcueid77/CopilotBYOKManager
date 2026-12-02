@@ -58,6 +58,19 @@ test('close preferences are explicit, bounded and disabled when native state is 
   assert.match(core.windowBehaviorDescription({ windowBehavior: { preferencesAvailable: false } }, true), /原文件保留/);
   assert.match(core.about(snapshot, { windowBehavior: { ...data.windowBehavior, trayAvailable: false } }, true, urls), /data-close-action[^>]*disabled/);
 });
+test('the About update links use only the project releases and validated version numbers', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    i18n.setLocale(locale, { persist: false });
+    const available = { status: 'done', availableVersion: '0.5.0' };
+    assert.match(core.managerUpdate(available, true), /data-action="open-manager-release"/);
+    assert.equal(core.managerReleaseUrl(available), 'https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.5.0');
+    assert.equal(core.managerUpdate(available, false), '');
+    assert.match(core.managerUpdate({ status: 'checking' }, true), /check-manager-update" disabled/);
+    for (const availableVersion of ['https://example.invalid', '../release', '0.5.0\n', '0.05.0']) {
+      assert.equal(core.managerReleaseUrl({ status: 'done', availableVersion }), null);
+    }
+  }
+});
 test('the single-instance plugin runs before stores open and ignores secondary launch payloads', () => {
   const native = fs.readFileSync(path.join(__dirname, '../../src-tauri/src/lib.rs'), 'utf8');
   assert.ok(native.indexOf('tauri_plugin_single_instance::init') < native.indexOf('let store = StateStore::open()'));

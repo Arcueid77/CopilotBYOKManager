@@ -64,6 +64,10 @@ html[data-theme="dark"] {
 .core-about-intro > img { width: 64px; height: 64px; flex: 0 0 64px; }
 .core-about.core-about-intro h2 { font-size: 21px; margin-bottom: 4px; }
 .core-about-intro .manager-meta { margin-bottom: 4px; }
+.core-release { margin-inline-start: auto; display: grid; justify-items: end; gap: 8px; }
+.core-release .version { margin: 0; }
+.manager-update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.manager-update-status:not(:empty) { display: block; margin-top: 6px; text-align: end; }
 .core-about .appearance-picker { min-width: 0; margin: 0; }
 .core-about .appearance-picker select { width: 100%; }
 .core-window-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0 16px; }
@@ -372,6 +376,7 @@ summary { cursor: pointer; }
   .manager-health > .button { margin-left: 16px; }
   .core-window-settings { grid-template-columns: 1fr; }
   .core-about-intro { align-items: flex-start; }
+  .core-release { margin-inline-start: 0; }
   .core-about-intro > img { width: 44px; height: 44px; flex-basis: 44px; }
   .app-configuration { grid-template-columns: 1fr; }
   .app-configuration > .button { justify-self: start; }

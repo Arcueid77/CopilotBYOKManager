@@ -18,8 +18,8 @@ export async function until(check, message, timeout = 15000) {
 }
 
 export class NativeDriver {
-  constructor({ application, edgeDriver, root }) {
-    Object.assign(this, { application, edgeDriver, root });
+  constructor({ application, edgeDriver, root, debuggerAddress }) {
+    Object.assign(this, { application, edgeDriver, root, debuggerAddress });
   }
   async start() {
     this.port = await freePort();
@@ -34,7 +34,9 @@ export class NativeDriver {
     this.browser = await remote({ hostname: '127.0.0.1', port: this.port, logLevel: 'silent',
       connectionRetryCount: 0, connectionRetryTimeout: 45000,
       capabilities: { browserName: 'webview2', 'ms:edgeChromium': true,
-        'ms:edgeOptions': { binary: this.application, args: this.root ? ['--local-e2e-root=' + this.root] : [] } } });
+        'ms:edgeOptions': this.debuggerAddress
+          ? { debuggerAddress: this.debuggerAddress }
+          : { binary: this.application, args: this.root ? ['--local-e2e-root=' + this.root] : [] } } });
     await this.browser.setTimeout({ script: 100000, pageLoad: 30000, implicit: 0 });
     // Edge WebDriver initializes the attached WebView at about:blank. Navigate
     // only to the application's compiled asset protocol, never to an HTTP mock.

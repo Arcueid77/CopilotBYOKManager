@@ -1,6 +1,14 @@
 # CopilotBYOKManager implementation status
 
-Updated 2026-11-29 for v0.3.0 provider change review, batch publication and per-target retry. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+Updated 2026-12-03 for the v0.4.0 installation and updates candidate. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+
+## 2026-12-03 · Installation and updates for 0.4
+
+Apps shows detected versions and loads installation status when the panel expands. A failed WinGet installation can open a new plan for the reviewed Windows x64 Copilot App package from GitHub. About checks the manager's public releases on request and opens the selected release's downloads.
+
+The official Copilot App 1.1.25 package was downloaded for a read-only check. Its bytes matched the WinGet SHA-256 and Windows reported a valid GitHub, Inc. Authenticode signature. The isolated native test verified asset changes, retry after WinGet failure, cancellation, rediscovery and rejection of an unverified installer exit. An upgrade from an isolated build of v0.3.0 to v0.4.0 retained a saved provider, its test credential, theme, language and close-window preference. [Installer record](installer-support.md#official-copilot-app-fallback-in-04) · [Upgrade test](local-validation-plan.md#分层与边界)
+
+Local checks passed 384 Rust tests, 113 web tests, 20 browser scenarios, six native installation and upgrade scenarios, 27 release-rule checks and strict Clippy. The Windows x64 NSIS and standalone ZIP passed version, subsystem and checksum checks. The extracted production executable opened a responding v0.4.0 window.
 
 ## 2026-11-29 · Detect App configuration independently of sync permissions
 
@@ -136,7 +144,7 @@ These are source/fixture tests. Browser/native UI automation, clean Windows/macO
 | Copilot CLI | Confirmed merge of each provider and all enabled models into `providers.json`; independent durable claims, current multi-provider observations and scoped revoke; same-Connection owned legacy-route upgrade | Default path only; start a new session and select with `/model`; custom-root overrides unsupported; saved default unchanged |
 | JetBrains | Automatic dedicated shared BYOK projection for reviewed 1.19 distributions, with per-profile proofs and deduplicated writes | Unknown versions unsupported; per-IDE login, picker visibility and actual requests are separate acceptance steps |
 | Copilot app | Discovery/manual flow plus risk-confirmed, selected-provider SQLite auto-sync, model removal review, status/retry, separate revoke and recovery | Exact Windows x64 App 1.1.25/default-root/OpenAI-compatible contract; real picker/request acceptance open. Private usage/authentication extraction excluded |
-| Installation | Pinned WinGet plans and identity checks; fresh PATH/portable CLI discovery, hidden-terminal phase/download progress, scoped cancellation, preserved partial results and rediscovery | Unknown progress is indeterminate; direct app asset-download fallback and clean-machine package acceptance are not complete |
+| Installation and updates | Pinned WinGet and official Copilot App download plans, detected versions, scoped cancellation, rediscovery and the About release check | Clean-machine package acceptance remains tracked below |
 | Accounts and GitHub authorization | Official client workflows, protocol-3 CLI identity follow-up, manual/verified distinction, separate OS-held GitHub authorization | No copying client credentials; actual runtime/Billing capability depends on the installed client and account |
 | Resources | Native MCP, Markdown-only Skills and Instructions authoring/publication/revoke on reviewed public paths | Named profiles, custom roots, local-command/secret-bearing MCP, app and JetBrains resource gaps remain manual |
 | Usage and pricing | Runtime quota/model observations; monthly personal Billing; opt-in CLI/shared-runtime and VS Code imports; decimal estimates and immutable prices | Missing semantics, cache writes, source coverage or Connection attribution remain unknown/partial |
@@ -420,7 +428,6 @@ The earlier 2026-10-13 documentation/rename refresh reran the required web, Rust
 
 ## Deferred extended milestone, not v0.1 blockers
 
-- Direct Copilot App asset-download fallback remains unimplemented; do not advertise it.
 - Runtime quota/personal Billing, opt-in CLI/VS Code usage, resource consumption and their dedicated-user UI acceptance remain unaccepted and hidden, not PASS.
 - Broaden usage/identity/resource coverage only after supported upstream interfaces are verified, with versioned parsers and sanitized fixtures. Missing semantics, cache-write counters, app-local usage and ambiguous attribution remain unknown.
 

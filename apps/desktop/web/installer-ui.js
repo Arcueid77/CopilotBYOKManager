@@ -18,6 +18,7 @@
     "copilot-cli",
     "github-copilot-app",
   ];
+  const appComponent = "github-copilot-app";
 
   let observations = null;
   let loading = false;
@@ -183,9 +184,14 @@
           <span>${item.version ? tr("版本 {0}", escapeHtml(item.version)) : tr("版本不可用")}</span>
           ${item.status === "unknown" ? `<button class="button ghost small" data-install-action="refresh" ${loading ? "disabled" : ""}>${tr("重新检测")}</button>` : ""}
           ${canInstall ? `<button class="button ghost small" data-install-action="install-one" data-component-id="${escapeHtml(item.id)}" ${loading ? "disabled" : ""}>${item.status === "broken" ? tr("修复") : tr("安装")}</button>` : ""}
+          ${item.id === appComponent && canInstall ? officialDownloadButton() : ""}
         </div>
       </article>
     `;
+  }
+
+  function officialDownloadButton() {
+    return isDesktop ? `<button class="button ghost small" data-install-action="official-app" ${loading || activeInstall ? "disabled" : ""}>${tr("从 GitHub 下载安装")}</button>` : "";
   }
 
   function componentIcon(id) {
@@ -300,12 +306,14 @@
   let modalLifecycle;
   function dialog() { return modalLifecycle ??= window.CopilotBYOKManagerUI.modal({ root: modalRoot, background: document.querySelector(".app-shell"), cleanup() { modalRoot.replaceChildren(); currentModalPlan = null; } }); }
 
-  async function previewInstall(componentIds) {
+  async function previewInstall(componentIds, officialApp = false) {
     if (loading || activeInstall || componentIds.length === 0) return;
     loading = true;
     markChanged();
     try {
-      const plan = await invoke("preview_install", { componentIds });
+      const plan = officialApp
+        ? await invoke("preview_official_app_install")
+        : await invoke("preview_install", { componentIds });
       currentModalPlan = plan;
       openPlanModal(plan);
     } catch (error) {
@@ -326,11 +334,12 @@
               <div class="install-plan-operation">
                 <div>
                   <strong>${escapeHtml(componentName(operation.componentId, operation.componentName))}</strong>
-                  <span>${escapeHtml(operation.description)}</span>
+                  <span>${operation.strategy === "officialAppDownload" ? tr("下载 Copilot App 安装包，校验 SHA-256 与 GitHub 发布者后安装。") : escapeHtml(operation.description)}</span>
                 </div>
                 <div class="install-plan-meta">
                   <span>${escapeHtml(operation.source)}</span>
                   <span>${escapeHtml(operation.version ?? tr("当前兼容扩展"))} · ${escapeHtml(operation.architecture ?? "Windows")}</span>
+                  ${operation.downloadBytes > 0 ? `<span>${tr("下载大小 {0} MiB", new Intl.NumberFormat(i18n.locale(), { maximumFractionDigits: 1 }).format(operation.downloadBytes / 1048576))}</span>` : ""}
                   ${(operation.dependencies ?? []).map(dependency => `<span>${escapeHtml(dependency)}</span>`).join("")}
                   <span>${operation.requiresElevation ? tr("可能需要管理员确认") : tr("当前用户操作")}</span>
                 </div>
@@ -487,7 +496,7 @@
                   (item) => `
                     <div class="install-result-row">
                       <span class="install-status ${statusClass(item.status)}">${escapeHtml(statusLabel(item.status))}</span>
-                      <div><strong>${escapeHtml(componentName(item.componentId))}</strong>${window.CopilotBYOKManagerInstallProgress.failureHint(item) ? `<p class="inline-error" role="alert">${window.CopilotBYOKManagerInstallProgress.failureHint(item)}</p>` : ""}${["completedAndVerified", "skippedAlreadyReady", "cancelled"].includes(item.status) ? "" : `<details><summary>${tr("详细原因")}</summary><p>${escapeHtml(item.detail)}</p></details>`}${isDesktop && ["failed", "timedOut", "processSucceededVerificationFailed"].includes(item.status) ? `<button class="button ghost small" data-install-retry="${escapeHtml(item.componentId)}">${tr("重新检测并重试")}</button>` : ""}</div>
+                      <div><strong>${escapeHtml(componentName(item.componentId))}</strong>${window.CopilotBYOKManagerInstallProgress.failureHint(item) ? `<p class="inline-error" role="alert">${window.CopilotBYOKManagerInstallProgress.failureHint(item)}</p>` : ""}${["completedAndVerified", "skippedAlreadyReady", "cancelled"].includes(item.status) ? "" : `<details><summary>${tr("详细原因")}</summary><p>${escapeHtml(item.detail)}</p></details>`}${isDesktop && ["failed", "timedOut", "processSucceededVerificationFailed"].includes(item.status) ? `<button class="button ghost small" data-install-retry="${escapeHtml(item.componentId)}">${tr("重新检测并重试")}</button>` : ""}${appFallbackAvailable(item, result.observations) ? officialDownloadButton() : ""}</div>
                     </div>`,
                 )
                 .join("")}
@@ -503,11 +512,17 @@
       const id = button.dataset.installRetry;
       if (!componentOrder.includes(id) || activeInstall) return;
       closeModal();
-      void preview([id]);
+      void previewInstall([id]);
     }));
     modalRoot
       .querySelectorAll("[data-install-modal-close]")
       .forEach((button) => button.addEventListener("click", closeModal));
+  }
+
+  function appFallbackAvailable(result, values) {
+    return result.componentId === appComponent
+      && ["failed", "timedOut", "processSucceededVerificationFailed"].includes(result.status)
+      && values?.some(item => item.id === appComponent && ["missing", "broken"].includes(item.status));
   }
 
   function componentName(id, fallback) {
@@ -525,6 +540,12 @@
     const button = event.target.closest("[data-install-action]");
     if (!button) return;
     const action = button.dataset.installAction;
+    if (action === "official-app") {
+      if (loading || activeInstall || button.disabled) return;
+      if (modalRoot.contains(button) && !closeModal()) return;
+      void previewInstall([appComponent], true);
+      return;
+    }
     if (action === "refresh") {
       refreshStatus();
       return;

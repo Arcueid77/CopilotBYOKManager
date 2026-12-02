@@ -10,9 +10,7 @@ fn available(target: &mut ClientTarget, observed: Option<String>, floor: [u32; 3
         .as_deref()
         .and_then(release_number)
         .is_some_and(|v| v >= floor);
-    if let Some(version) = observed {
-        target.detail.push_str(&format!(" · {version}"));
-    }
+    target.version = observed.filter(|version| release_number(version).is_some());
     if !supported {
         target.supports_write = false;
         target.status = ClientStatus::ReadOnly;
@@ -232,6 +230,7 @@ mod tests {
     use super::*;
     fn target() -> ClientTarget {
         ClientTarget {
+            version: None,
             id: "test".into(),
             kind: ClientKind::CopilotCli,
             name: "Fixture".into(),

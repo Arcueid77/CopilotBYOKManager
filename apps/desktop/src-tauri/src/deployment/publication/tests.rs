@@ -479,6 +479,7 @@ fn cli_only_compares_the_scoped_provider_and_keeps_legacy_baselines_unknown() {
         let path = root.path().join("providers.json");
         adapters::copilot_cli::provider_registry::with_test_path(&path, || {
             let cli = ClientTarget {
+                version: None,
                 id: "copilot-cli:user-environment".into(),
                 kind: ClientKind::CopilotCli,
                 ..target(&path)

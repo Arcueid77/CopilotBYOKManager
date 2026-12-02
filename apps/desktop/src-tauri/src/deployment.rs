@@ -421,6 +421,7 @@ pub(crate) mod tests {
 
     pub(crate) fn target(path: &Path) -> ClientTarget {
         ClientTarget {
+            version: None,
             id: "vscode:test".to_string(),
             kind: ClientKind::VsCodeCopilot,
             name: "VS Code test".to_string(),

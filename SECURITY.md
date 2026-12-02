@@ -88,8 +88,8 @@ These rules concern **third-party client/component installers launched by the ma
 
 - Install operations are selected by native, compiled allowlists.
 - The frontend and remote metadata cannot supply an executable command line.
-- Downloaded GitHub Copilot app assets must pass bounded-download, architecture, digest when available, and expected-publisher validation before launch.
-- Redirects must remain inside a documented allowlist and must never downgrade transport security.
+- The official Copilot App fallback binds a reviewed Windows x64 user-scope asset to the confirmed plan. It checks the exact byte count, manifest SHA-256 and GitHub's Authenticode publisher on a handle that prevents writes or replacement through launch.
+- The App download follows a bounded number of HTTPS redirects to the reviewed GitHub release asset host. Temporary installer files use a private ACL.
 - Installation success is confirmed by post-install rediscovery, not by process exit code alone.
 - CopilotBYOKManager does not automatically uninstall or downgrade applications as rollback.
 
@@ -98,7 +98,7 @@ These rules concern **third-party client/component installers launched by the ma
 - The Windows x64 NSIS/standalone community build is explicitly **Unsigned community build**. Authenticode is not required for v0.1; do not imply a verified Windows publisher or instruct users to disable SmartScreen.
 - macOS Universal DMGs retain both architectures and Hardened Runtime. Developer ID signing is optional; selecting it requires notarization and stapled tickets. Fresh ad-hoc release builds are permitted, while separately named dry-run artifacts cannot be promoted. Exact results remain in package metadata.
 - Check the precise source SHA, version, architecture and SHA-256 list. A checksum verifies agreement with the published bytes, not authorship by itself or runtime correctness.
-- Draft-first publication verifies the complete asset set, downloads and checks hashes before public promotion, and refuses already-public asset replacement. No auto-updater is enabled.
+- Draft-first publication verifies the complete asset set before promotion. The About release check reads public version metadata and opens the release page in the user's browser.
 - P12/P8 files, certificate passwords, private signing identities, API identifiers and signing-key material must never appear in the repository, reports or attachments. Secrets belong only in the maintainer's protected release environment; see [release secrets](docs/release-secrets.md).
 - Standalone ZIPs can write app state, OS credentials and client configuration outside their folder. Uninstalling the manager must not remove unrelated/client configuration.
 

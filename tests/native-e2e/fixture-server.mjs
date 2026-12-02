@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export async function fixtures(repo) {
   const read = name => fs.readFileSync(path.join(repo, 'apps/desktop/src-tauri/tests/fixtures/usage', name));
-  const scenario = { prices: 200, billing: 200, runtime: 'available', delay: 0, multiplier: 1 };
+  const scenario = { prices: 200, billing: 200, runtime: 'available', delay: 0, multiplier: 1, appAssetId: 601918245 };
   const methods = [], modelRequests = [];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -38,6 +38,24 @@ export async function fixtures(repo) {
           }
         }
       }
+    } else if (url.pathname === '/github/repos/github/app/releases/tags/v1.1.25') {
+      body = {
+        tag_name: 'v1.1.25', draft: false, prerelease: false,
+        assets: [{
+          id: scenario.appAssetId, name: 'GitHub-Copilot-windows-x64-setup.exe', size: 264655088, state: 'uploaded',
+          digest: 'sha256:6ca31b9003dceefd434a62d5b58b59e44a07b6083d1628ef5a137039e64b130e',
+          browser_download_url: 'https://github.com/github/app/releases/download/v1.1.25/GitHub-Copilot-windows-x64-setup.exe',
+        }],
+      };
+    } else if (url.pathname === '/github/repos/Arcueid77/CopilotBYOKManager/releases') {
+      const repository = 'https://github.com/Arcueid77/CopilotBYOKManager';
+      body = [{
+        tag_name: 'v0.5.0', draft: false, prerelease: true,
+        assets: ['windows-x64-setup.exe', 'macos-universal.dmg'].map((suffix, index) => {
+          const name = 'CopilotBYOKManager-v0.5.0-' + suffix;
+          return { id: index + 1, name, size: 1024, state: 'uploaded', browser_download_url: repository + '/releases/download/v0.5.0/' + name };
+        }),
+      }];
     } else if (url.pathname === '/github/user') body = { login: 'fixture-user', id: 42 };
     else if (url.pathname === '/github/users/fixture-user') body = { login:'fixture-user',id:42 };
     else if (url.pathname.startsWith('/github/users/fixture-user/settings/billing/')) {

@@ -40,11 +40,28 @@
     if (behavior.closeAction === "exit") return tr("关闭窗口将退出程序。也可从托盘菜单退出；普通最小化仍留在任务栏。");
     return behavior.closeToTray === true ? tr("关闭窗口收起到系统托盘；点击托盘图标恢复，右键菜单可退出。普通最小化仍留在任务栏。") : behavior.closeToTray === false ? tr("系统托盘不可用，关闭窗口将正常退出。") : tr("无法读取窗口设置，请刷新后重试。");
   }
+  function managerReleaseUrl(update) {
+    const version = update?.availableVersion;
+    const numericVersion = /^(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})\.(?:0|[1-9]\d{0,9})$(?![\s\S])/;
+    return typeof version === "string" && numericVersion.test(version)
+      ? `https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v${version}`
+      : null;
+  }
+
+  function managerUpdate(update, native) {
+    if (!native) return "";
+    const status = update?.status;
+    const available = managerReleaseUrl(update);
+    const message = status === "checking" ? tr("检查中…") : available ? tr("发现新版 v{0}", escape(update.availableVersion))
+      : status === "done" ? tr("没有可用更新") : status === "failed" ? tr("无法检查新版，请稍后重试。") : "";
+    return `<div class="manager-update-actions"><button class="button ghost small" data-action="check-manager-update" ${status === "checking" ? "disabled" : ""}>${tr("检查新版")}</button>${available ? `<button class="button small" data-action="open-manager-release">${tr("查看发布包")}</button>` : ""}</div><span class="manager-meta manager-update-status" role="status">${message}</span>`;
+  }
+
   function about(snapshot, data, native, urls, theme = "system") {
     const behavior = windowBehaviorDescription(data, native);
     const closeAction = data.windowBehavior?.closeAction === "exit" ? "exit" : "tray";
     const closeControl = native ? '<label class="appearance-picker"><span>' + tr("关闭窗口时") + '</span><select data-close-action aria-label="' + tr("关闭窗口时") + '" ' + (data.windowBehavior?.preferencesAvailable === true && data.windowBehavior?.trayAvailable === true ? '' : 'disabled') + '><option value="tray" ' + (closeAction === "tray" ? 'selected' : '') + '>' + tr("收起到系统托盘") + '</option><option value="exit" ' + (closeAction === "exit" ? 'selected' : '') + '>' + tr("退出程序") + '</option></select></label>' : '';
-    return '<div class="core-about-grid"><section class="manager-section core-about core-about-intro"><img src="assets/app-icon.png" alt="" width="54" height="54" /><div><h2>CopilotBYOKManager</h2><p class="manager-meta">' + tr("一次配置供应商，用于多个 Copilot 应用。") + '</p></div><span class="version">' + tr("核心配置版 · 预发布 · 0.3.0") + '</span></section>' +
+    return '<div class="core-about-grid"><section class="manager-section core-about core-about-intro"><img src="assets/app-icon.png" alt="" width="54" height="54" /><div><h2>CopilotBYOKManager</h2><p class="manager-meta">' + tr("一次配置供应商，用于多个 Copilot 应用。") + '</p></div><div class="core-release"><span class="version">' + tr("核心配置版 · 预发布 · 0.4.0") + '</span><div data-manager-update>' + managerUpdate(data.managerUpdate, native) + '</div></div></section>' +
       '<section class="manager-section core-about"><h2>' + tr("偏好") + '</h2><div class="preference-row"><span>' + tr("外观") + '</span><div class="segmented" role="group" aria-label="' + tr("外观") + '">' + [["system", tr("跟随系统")], ["light", tr("浅色")], ["dark", tr("深色")]].map(([value, label]) => '<button data-action="set-theme" data-theme-value data-value="' + value + '" aria-pressed="' + (theme === value) + '" class="' + (theme === value ? 'active' : '') + '">' + label + '</button>').join('') + '</div></div><div class="preference-row"><label for="workspace-language">' + tr("界面语言") + '</label><select id="workspace-language" class="select-control" data-interface-language><option value="en" lang="en" ' + (i18n.locale() === 'en' ? 'selected' : '') + '>English</option><option value="zh-CN" lang="zh-CN" ' + (i18n.locale() === 'zh-CN' ? 'selected' : '') + '>' + tr("简体中文") + '</option></select></div><div class="core-window-settings">' + closeControl + '</div><p class="manager-meta" data-window-explanation>' + behavior + '</p></section>' +
       '<section class="manager-section core-about"><h2>' + tr("帮助与反馈") + '</h2><nav class="manager-help-links" aria-label="' + tr("帮助与反馈") + '">' + [["manual", tr("英文使用手册")], ["manual-zh", tr("中文使用手册")], ["issues", tr("反馈问题")]].map(([key, label]) => '<a data-help-link="' + key + '" href="' + escape(urls[key]) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>').join('') + '</nav><button class="button ghost small" data-action="view-planned-features">' + tr("未推出功能记录") + '</button><p class="manager-boundary">' + tr("反馈前请删除密钥、账号认证与对话内容。") + '</p></section>' +
       '<details class="manager-section core-about core-about-storage"><summary>' + tr("本地存储与安全") + '</summary><p class="manager-meta">' + tr("配置保存在本地，登录凭据留在各官方客户端。") + '</p><p class="manager-meta">' + tr("状态文件") + ': ' + escape(snapshot.statePath) + '</p><p class="manager-meta">' + tr("状态版本") + ': v' + escape(snapshot.version) + '</p><p class="manager-meta">' + tr("状态恢复") + ': ' + (snapshot.stateRecovery ? tr("只读恢复") : tr("正常")) + '</p></details></div>';
@@ -55,9 +72,8 @@
       [tr("本地用量、会话统计、归属和费用估算"), tr("已有实现，入口暂未开放")],
       [tr("MCP、Markdown Skills 和 Instructions"), tr("已有实现，待真实应用消费验收")],
       [tr("独立统一活动页"), tr("页面暂未开放，发布记录本版保留")],
-      [tr("Copilot App 直接下载安装策略"), tr("已规划，尚未实现")],
     ];
     return '<p class="manager-meta">' + tr("仅记录现有规划，不承诺上线日期；隐藏能力的数据和后端测试保留。") + '</p><ul class="manager-result-targets">' + rows.map(([name, state]) => '<li><strong>' + name + '</strong><p>' + state + '</p></li>').join('') + '</ul>';
   }
-  return Object.freeze({ routeIds, sections, environmentSections, accountSections, recovery, history, about, planned, windowBehaviorDescription });
+  return Object.freeze({ routeIds, sections, environmentSections, accountSections, recovery, history, about, planned, windowBehaviorDescription, managerUpdate, managerReleaseUrl });
 });

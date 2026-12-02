@@ -6,6 +6,7 @@ Updated 2026-11-21. The core edition has four pages: Overview, Providers, Apps a
 
 - Provider endpoint, OS-held key and model management; catalog discovery, preferred model, enablement and explicit deletion choices.
 - App detection, reviewed installation and official account steps; supported provider preview/publication and manual App guidance.
+- Detected app versions, a reviewed Windows x64 Copilot App download option and an on-demand manager release check.
 - Copilot App provider-specific manual guides and independently saved confirmation records, including changed-configuration follow-up. See [the operation flow](copilot-app-support.md).
 - Persistent per-target publication results, publication/revocation history and safe recovery, within the four pages.
 - English and Simplified Chinese; Light, Dark and System appearance, with a bounded saved preference.
@@ -31,7 +32,6 @@ This is a frontend availability change, not removal of native services. Normal s
 | Model attribution and API-equivalent estimates | Versioned aliases, exact decimals and immutable price snapshots implemented; entry hidden | Verify source semantics and coverage without presenting estimates as charges |
 | MCP, Markdown Skills and Instructions | Reviewed public-path authoring/publication/revocation implemented; entry hidden | Real app consumption/revocation for advertised paths; not universal synchronization |
 | Unified activity page | Extended renderer implemented; standalone page hidden | Reconcile operation records in one comprehensible view; core publication records stay accessible |
-| Direct Copilot App installer download fallback | Required policy specified; strategy not implemented | Official assets, size/architecture/hash/publisher verification and post-install rediscovery |
 
 ## Acceptance work is not another feature
 
@@ -59,7 +59,6 @@ Organization/enterprise Billing, provider invoices, cloud usage synchronization,
 | 模型归属与 API 等价费用估算 | 已有实现，入口隐藏 | 数据语义、历史价格绑定和覆盖范围验证，不冒充扣费 |
 | MCP、Markdown Skills、Instructions | 已有实现，入口隐藏 | 受支持路径上的真实应用消费和撤销验收 |
 | 独立统一活动页 | 已有实现，页面隐藏 | 综合操作记录的易用性；发布/撤销记录本版仍可查看 |
-| Copilot App 直接下载安装策略 | 已有规范，尚未实现 | 官方资产、大小/架构/散列/签名校验和重新检测 |
 
 隐藏入口不会删除已有数据，也不会在四页刷新时加载这些模块。规划记录不承诺日期，验收缺口不算通过。组织/企业账单、Provider 发票、云同步、超额付费设置和复制客户端凭据不属于计划。
 

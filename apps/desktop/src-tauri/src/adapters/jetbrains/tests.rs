@@ -83,7 +83,10 @@ fn reviewed_modular_120_windows_distribution_is_writable_without_loading_modules
     assert!(found[0].target.detected);
     assert!(found[0].target.supports_write);
     assert_eq!(found[0].target.status, ClientStatus::Available);
-    assert!(found[0].target.detail.contains("1.20.0-261-windows-x64"));
+    assert_eq!(
+        found[0].target.version.as_deref(),
+        Some("1.20.0-261-windows-x64")
+    );
     assert_eq!(fs::read(&path).unwrap(), before);
     fs::write(
         root.path().join("PyCharm2026.2/disabled_plugins.txt"),
@@ -629,6 +632,7 @@ fn jetbrains_prepare_failure_leaves_an_earlier_vscode_target_untouched() {
     with_test_roots(root.path(), || {
         byok::with_test_path(&path, || {
             let mut targets = vec![ClientTarget {
+                version: None,
                 id: "vscode:fixture".into(),
                 kind: ClientKind::VsCodeCopilot,
                 name: "Fixture VS Code".into(),

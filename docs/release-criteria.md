@@ -1,6 +1,6 @@
-# CopilotBYOKManager v0.3 发布标准
+# CopilotBYOKManager v0.4 发布标准
 
-v0.3.0 提供跨客户端的供应商变更识别、脱敏预览、批量更新和单目标重试。Windows x64 Copilot App 通过实验性同步参与发布。后续版本见[路线图](../ROADMAP.md)。
+v0.4.0 候选版提供客户端版本、Windows x64 Copilot App 备用下载和管理器新版检查。后续版本见[路线图](../ROADMAP.md)。
 
 更新：2026-11-02。维护者已授权按 `v0.2.0` 预发布推进版本统一、提交推送、双平台构建、Draft 核验和公开晋升。保留此前**可以不签名发布，发布说明无需注明签名和验收**的决定。界面保持总览、供应商、应用、关于四页核心配置版。自动检查、产物完整性、固定源码与安全约束继续执行；手工验收保留为质量跟踪，未执行项目不改成 PASS。已有 `v0.1.0` 标签和附件保持不变。
 
@@ -18,10 +18,10 @@ v0.3.0 提供跨客户端的供应商变更识别、脱敏预览、批量更新�
 | --- | --- | --- |
 | 开发 / dry-run | Actions 临时测试附件，不创建 Release | 版本、锁文件、源码检查、所选平台构建和附件校验通过 |
 | Draft `vX.Y.Z` | 私有发布草稿，不公开 | 固定 tag/SHA 的双平台自动检查、构建和产物验证通过；Mac 默认无需 Apple 凭据 |
-| 公开 v0.3 候选 | GitHub Pre-release，不设为 Latest | 自动检查通过，下载核验 Draft 原始文件，维护者已授权 publish，无未解决 P0/P1 |
+| 公开 v0.4 候选 | GitHub Pre-release，不设为 Latest | 自动检查通过，下载核验 Draft 原始文件，维护者已授权 publish，无未解决 P0/P1 |
 | 扩大推广 / 稳定承诺 | 独立维护者决定 | G8 完成；不是当前流水线自动执行的操作 |
 
-发布标签严格采用 `vX.Y.Z`，本次为 `v0.3.0`。候选状态由 GitHub Pre-release 表达。修复已公开版本时递增版本，并为新版生成附件。
+发布标签严格采用 `vX.Y.Z`，本次候选标签为 `v0.4.0`。候选状态由 GitHub Pre-release 表达。修复已公开版本时递增版本，并为新版生成附件。
 
 最小正式产物为 Windows x64 current-user NSIS Setup、macOS Universal DMG 和 `SHA256SUMS.txt`，另含源码/工具链元数据与发布说明；Windows standalone ZIP 可选。没有 Linux、Windows ARM64、MSI、商店发行或自动更新。
 

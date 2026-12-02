@@ -309,6 +309,7 @@ fn shared_skill_is_one_physical_projection_and_custom_home_remains_manual() {
     let root = tempfile::tempdir().unwrap();
     let record = record(ResourceKind::Skill);
     let client = ClientTarget {
+        version: None,
         id: "vscode:stable:default".into(),
         kind: crate::domain::ClientKind::VsCodeCopilot,
         name: "Fixture".into(),
@@ -341,6 +342,7 @@ fn shared_skill_is_one_physical_projection_and_custom_home_remains_manual() {
 fn jetbrains_resources_are_per_profile_and_never_reuse_vscode_or_cli_paths() {
     let root = tempfile::tempdir().unwrap();
     let client = ClientTarget {
+        version: None,
         id: "jetbrains:fixture".into(),
         kind: crate::domain::ClientKind::JetBrainsCopilot,
         name: "IntelliJ IDEA fixture".into(),

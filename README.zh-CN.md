@@ -23,7 +23,7 @@
   社区友链：<a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.3.0** 支持预览供应商变更、批量更新和单目标重试。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.3.0)。
+> **v0.4.0** 支持查看客户端版本、从 GitHub 备用安装 Windows x64 Copilot App，以及检查管理器新版。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.0)。
 
 ![总览：四页界面示例，使用模拟数据](docs/images/overview-zh-CN.png)
 

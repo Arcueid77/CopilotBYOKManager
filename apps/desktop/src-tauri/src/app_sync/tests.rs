@@ -76,6 +76,7 @@ fn a_fresh_install_can_wait_across_restart_and_only_sync_a_later_confirmed_provi
         draft.name = "Other provider".into();
         let other = state.store().unwrap().upsert_connection(draft).unwrap();
         state.test_targets = Some(vec![ClientTarget {
+            version: None,
             id: TARGET_ID.into(),
             kind: ClientKind::GithubCopilotApp,
             name: "Fixture".into(),
@@ -135,6 +136,7 @@ fn fixture() -> (tempfile::TempDir, ManagedState, Target, Vec<Connection>) {
         None,
     );
     state.test_targets = Some(vec![ClientTarget {
+        version: None,
         id: TARGET_ID.into(),
         kind: ClientKind::GithubCopilotApp,
         name: "Fixture App".into(),
@@ -1088,6 +1090,7 @@ fn a_later_target_failure_restores_app_rows_and_retry_only_updates_the_failed_se
         std::fs::write(&path, b"[]").unwrap();
         let code_id = "vscode:stable:default".to_string();
         state.test_targets.as_mut().unwrap().push(ClientTarget {
+            version: None,
             id: code_id.clone(),
             kind: ClientKind::VsCodeCopilot,
             name: "Fixture VS Code".into(),

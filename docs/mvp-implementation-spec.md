@@ -4,7 +4,7 @@
 
 This document is the normative implementation contract for CopilotBYOKManager. The maintainer's 2026-10-15 release decision makes the **v0.1 four-page core configuration edition** the first public-release scope. Section 21.1 and the [release criteria](release-criteria.md) define its acceptance. Requirements for hidden/extended services are retained for a later extended milestone (section 21.2), not v0.1 release blockers. All security, safe-write, credential, recovery, persistence and data-preservation invariants continue to apply to existing code.
 
-The interface exposes **Overview / Providers / Apps / About**. Usage, personal Billing/authorization and shared Resources remain implemented but are not offered or automatically queried through this interface. Their real-account/consumption acceptance, plus the unimplemented direct Copilot App installer-download fallback, are deferred to the extended milestone. They are not marked PASS. Hidden modules must not corrupt data or break core startup. See [feature availability](feature-availability.md). Hidden UI sections below describe retained contracts, not controls to re-enable for v0.1.
+The interface exposes **Overview / Providers / Apps / About**. Usage, personal Billing/authorization and shared Resources remain implemented with their interfaces and acceptance deferred to the extended milestone. The 0.4 core workspace adds the Windows x64 Copilot App download option and a manager release check. See [feature availability](feature-availability.md).
 
 Where an upstream GitHub, VS Code, package-manager, model-price, or client-log interface changes, the implementation must prefer a safe explicit Unsupported/SchemaError state over undocumented credential extraction, brittle private-state mutation, fabricated data, or silent fallback.
 
@@ -333,6 +333,8 @@ Supported strategy classes may include:
 - official npm package only as a documented fallback for the CLI/runtime when Node/npm identity is verified.
 
 Do not assume CLI and desktop app require separate physical installation. If the official package/runtime satisfies both, deduplicate it and update both logical observations after rediscovery.
+
+In 0.4, Apps shows each detected installation or profile version when public metadata identifies it. **Download and install from GitHub** is a separate reviewed plan for the missing Windows x64 Copilot App. It uses the same reviewed user-scope release as WinGet and verifies the installed executable after running the package. About checks the manager's public releases when requested and opens the selected version's official release page.
 
 ### 8.5 Direct asset verification
 

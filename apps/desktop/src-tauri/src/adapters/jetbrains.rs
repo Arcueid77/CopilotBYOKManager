@@ -117,6 +117,7 @@ fn observe() -> Vec<Observation> {
 fn placeholder(status: ClientStatus, detail: &str) -> Observation {
     Observation {
         target: ClientTarget {
+            version: None,
             id: "jetbrains:local".into(),
             kind: ClientKind::JetBrainsCopilot,
             name: "JetBrains GitHub Copilot".into(),
@@ -158,6 +159,7 @@ fn discover_at(config: &Path, plugins: &Path) -> AppResult<Vec<Observation>> {
             digest_bytes(path.to_string_lossy().as_bytes())
         );
         let mut target = ClientTarget {
+            version: None,
             id, kind: ClientKind::JetBrainsCopilot, name: format!("{label} · Copilot"),
             detail: "Standard IDE profile found; GitHub Copilot plugin is missing. Install it from Settings > Plugins > Marketplace, then restart if requested.".into(),
             path: Some(path.to_string_lossy().into_owned()), detected: false,
@@ -165,6 +167,7 @@ fn discover_at(config: &Path, plugins: &Path) -> AppResult<Vec<Observation>> {
         };
         let digest = match inspect_profile(&path, &plugin_path, &mut budget) {
             Ok(Some((version, disabled, digest))) => {
+                target.version = Some(version.clone());
                 target.detected = !disabled;
                 target.supports_write = !disabled && byok::supported_version(&version);
                 target.status = if target.supports_write {
@@ -173,16 +176,11 @@ fn discover_at(config: &Path, plugins: &Path) -> AppResult<Vec<Observation>> {
                     ClientStatus::ReadOnly
                 };
                 target.detail = if disabled {
-                    format!("GitHub Copilot {version} is installed but disabled in this profile. Enable it in Settings > Plugins; restart if requested.")
+                    "GitHub Copilot is installed but disabled in this profile. Enable it in Settings > Plugins; restart if requested.".into()
+                } else if target.supports_write {
+                    "Restart the IDE after publishing to refresh the model picker.".into()
                 } else {
-                    format!(
-                        "GitHub Copilot {version}. {}",
-                        if target.supports_write {
-                            "Restart the IDE after publishing to refresh the model picker."
-                        } else {
-                            "Automatic publication requires a stable plugin 1.13.0 or newer in a supported distribution format."
-                        }
-                    )
+                    "Automatic publication requires a stable plugin 1.13.0 or newer in a supported distribution format.".into()
                 };
                 target.diagnostic = Some("Standard paths may be stale. Custom idea.config.path / idea.plugins.path and portable installs are not scanned. Descriptor identity is not a binary signature verification. BYOK is shared by IDEs using the same runtime configuration root; it is not per-profile login state.".into());
                 digest

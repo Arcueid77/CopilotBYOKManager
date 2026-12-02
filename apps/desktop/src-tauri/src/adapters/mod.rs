@@ -3,7 +3,7 @@ pub mod copilot_cli;
 pub mod github_app;
 pub mod jetbrains;
 pub(crate) mod json_support;
-mod version;
+pub(crate) mod version;
 pub mod vscode;
 #[cfg(windows)]
 pub(crate) mod vscode_install;
@@ -20,6 +20,7 @@ pub fn discover_all() -> Vec<ClientTarget> {
     match vscode::discover_targets() {
         Ok(mut discovered) => targets.append(&mut discovered),
         Err(error) => targets.push(ClientTarget {
+            version: None,
             id: "vscode:error".to_string(),
             kind: ClientKind::VsCodeCopilot,
             name: "VS Code Copilot".to_string(),
@@ -256,6 +257,7 @@ mod tests {
     #[test]
     fn apply_to_target_rejects_undetected_targets() {
         let target = ClientTarget {
+            version: None,
             id: "copilot-cli:user-environment".to_string(),
             kind: ClientKind::CopilotCli,
             name: "GitHub Copilot CLI".to_string(),

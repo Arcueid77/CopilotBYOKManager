@@ -57,6 +57,7 @@ fn connection(model_id: &str) -> Connection {
 
 fn vscode_target(path: &Path) -> ClientTarget {
     ClientTarget {
+        version: None,
         id: "vscode:stable:default".to_string(),
         kind: ClientKind::VsCodeCopilot,
         name: "Visual Studio Code · Default".to_string(),
@@ -174,6 +175,7 @@ fn a_plan_covers_every_client_kind_with_the_active_model() {
     let root = tempfile::tempdir().unwrap();
     let vscode = vscode_target(&root.path().join("models.json"));
     let make = |id: &str, kind, writable| ClientTarget {
+        version: None,
         id: id.into(),
         kind,
         name: id.into(),
