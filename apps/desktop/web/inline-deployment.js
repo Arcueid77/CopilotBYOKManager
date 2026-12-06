@@ -6,31 +6,32 @@
   "use strict";
   const i18n = typeof module === "object" && module.exports ? require("./i18n.js") : globalThis.CopilotBYOKManagerI18n;
   const tr = i18n.t;
+  const modelCount = value => Number.isInteger(value) && value > 0 && value <= 256;
+  const selectable = target => target.detected && target.supportsWrite && !target.manualApp;
 
-  function diffLines(diff) {
-    const count = value => Number.isInteger(value) && value > 0 && value <= 256;
-    const lines = [];
-    if (!diff) return lines;
-    if (diff.providerAdded === true) lines.push(tr("添加供应商"));
-    if (diff.providerRemoved === true) lines.push(tr("移除供应商"));
-    if (diff.endpointChanged === true) lines.push(tr("端点地址变更"));
-    if (diff.protocolChanged === true) lines.push(tr("API 协议变更"));
-    if (diff.nameChanged === true) lines.push(tr("供应商名称变更"));
-    if (diff.settingsChanged === true) lines.push(tr("其他配置项变更"));
-    if (count(diff.modelsAdded)) lines.push(tr("新增 {0} 个模型", diff.modelsAdded));
-    if (count(diff.modelsRemoved)) lines.push(tr("移除 {0} 个模型", diff.modelsRemoved));
-    if (count(diff.modelsChanged)) lines.push(tr("修改 {0} 个模型", diff.modelsChanged));
-    if (diff.credentialChanged === true) lines.push(tr("API 密钥变更"));
-    return lines.length ? lines : [tr("无配置差异")];
+  function diffEntries(diff) {
+    if (!diff) return [];
+    const entries = [];
+    if (diff.providerAdded === true) entries.push({ count: 1, label: tr("添加供应商") });
+    if (diff.providerRemoved === true) entries.push({ count: 1, label: tr("移除供应商") });
+    if (diff.endpointChanged === true) entries.push({ count: 1, label: tr("端点地址变更") });
+    if (diff.protocolChanged === true) entries.push({ count: 1, label: tr("API 协议变更") });
+    if (diff.nameChanged === true) entries.push({ count: 1, label: tr("供应商名称变更") });
+    if (diff.settingsChanged === true) entries.push({ count: 1, label: tr("其他配置项变更") });
+    if (modelCount(diff.modelsAdded)) entries.push({ count: diff.modelsAdded, label: tr("新增 {0} 个模型", diff.modelsAdded) });
+    if (modelCount(diff.modelsRemoved)) entries.push({ count: diff.modelsRemoved, label: tr("移除 {0} 个模型", diff.modelsRemoved) });
+    if (modelCount(diff.modelsChanged)) entries.push({ count: diff.modelsChanged, label: tr("修改 {0} 个模型", diff.modelsChanged) });
+    if (diff.credentialChanged === true) entries.push({ count: 1, label: tr("API 密钥变更") });
+    return entries;
   }
 
   function targetSelected(target, selectedIds, mode) {
-    if (!target.detected) return false;
-    if (selectedIds) return selectedIds.includes(target.id) && (target.supportsWrite || mode !== "publish");
+    if (!selectable(target) || target.syncSource?.syncState === "locallyModified") return false;
+    if (selectedIds) return selectedIds.includes(target.id);
     const source = target.syncSource;
     const pending = source?.syncState === "needsUpdate" || source?.legacyComparison === "savedSettingsChanged"
       || (source?.notObserved === true && source.appSyncPhase === "reviewRequired");
-    return target.supportsWrite && !target.writeBlocker && (mode !== "update" || pending);
+    return !target.writeBlocker && (mode !== "update" || pending);
   }
 
   function mount({ container, connection, targets, selectedIds, invoke, onApplied, onError, onBusyChange, native, autoPublish = false, mode = "publish", onClose }) {
@@ -46,8 +47,11 @@
     root.setAttribute("aria-label", tr("发布配置"));
     root.innerHTML = `<header class="manager-section-head"><h2>${tr("发布 {0}", escape(connection.name))}</h2><button class="button ghost small" data-deployment-close>${tr("收起")}</button></header>
       ${native ? "" : `<p class="preview-banner">${tr("模拟发布，不修改客户端")}</p>`}
-      <p class="manager-meta">${mode === "update" ? tr("已勾选有待发布变更的目标。可另外选择有本地修改的目标。") : tr("选择要发布到的应用。")}</p>
-      <div class="manager-targets">${targets.map((target, index) => `<label class="manager-target"><input type="checkbox" name="deployment-target" id="target-${escape(target.id)}" value="${escape(target.id)}" data-target-index="${index}" ${targetSelected(target, selectedIds, mode) ? "checked" : ""} ${!target.detected ? "disabled" : ""} /><span><strong>${escape(clients.name(target))}</strong>${manager.syncBadge(target.syncSource, { includeCurrent: true })}<small data-target-status></small></span></label>`).join("")}</div>
+      ${mode === "publish" ? `<p class="manager-meta">${tr("选择要发布到的应用。")}</p>` : ""}
+      <div class="manager-targets">${targets.map((target, index) => `<label class="manager-target">
+        <input type="checkbox" name="deployment-target" id="target-${escape(target.id)}" value="${escape(target.id)}" data-target-index="${index}" aria-labelledby="target-name-${index}" ${targetSelected(target, selectedIds, mode) ? "checked" : ""} ${!selectable(target) ? "disabled" : ""} />
+        <span><strong id="target-name-${index}">${escape(clients.name(target))}</strong><span id="target-sync-${index}">${manager.syncBadge(target.syncSource, { includeCurrent: true })}</span><small id="target-status-${index}" data-target-status></small><small id="target-overwrite-${index}" class="target-overwrite" data-target-overwrite hidden>${tr("发布前须确认覆盖此实例的本地修改。")}</small></span>
+      </label>`).join("")}</div>
       <div id="deployment-preview" role="status"></div>
       <footer class="manager-preview-actions"><button class="button ghost" id="preview-deployment">${tr("查看变更")}</button><button class="button primary" id="apply-deployment">${tr("发布配置")}</button></footer>`;
     container.append(root);
@@ -57,6 +61,7 @@
     const close = root.querySelector("[data-deployment-close]");
     const inputs = Array.from(root.querySelectorAll('[name="deployment-target"]'));
     const statuses = Array.from(root.querySelectorAll("[data-target-status]"));
+    const overwriteHints = Array.from(root.querySelectorAll("[data-target-overwrite]"));
     let disposed = false, applying = false, refreshReview = false, retryPending = false;
     function checkedTargets() {
       return inputs.filter(input => input.checked).map(input => targets[Number(input.dataset.targetIndex)]);
@@ -68,16 +73,20 @@
     }
     function setApplying(value) { applying = value; root.setAttribute("aria-busy", String(value)); onBusyChange?.(value); }
     function targetStatus(target, operation, selected) {
-      if (!target.detected) return tr("未检测到");
-      if (!selected && !operation) return "";
+      const state = target.configurationState;
+      if (!target.detected) return state?.detail ?? tr("未检测到");
+      if (target.manualApp) return tr("手动配置 · 不参与本次自动发布");
+      if (!selectable(target)) return state?.state === "unsupported" ? state.detail : tr("不支持自动发布");
       if (operation?.supported && operation.targetKind === "github-copilot-app" && review.plan?.appRecreatesProvider) {
         return tr("此供应商已在 App 内删除，确认发布后将重新创建。");
       }
-      if (operation?.overwriteRequired) return tr("客户端有本地修改");
+      if (operation?.overwriteRequired && target.syncSource?.syncState !== "locallyModified") return tr("客户端有本地修改");
+      if (operation?.overwriteRequired) return "";
       if (operation?.supported) return tr("可自动发布");
       if (operation) return clients.blockerText(operation.blocker) || tr("本次无法自动发布");
       if (target.writeBlocker) return clients.blockerText(target.writeBlocker);
-      if (!target.supportsWrite) return tr("仅手动处理");
+      if (state?.state === "unavailable") return state.detail;
+      if (!selected && clients.syncLabel(target.syncSource, { includeCurrent: true })) return "";
       return selected && review.busy ? tr("正在核对…") : tr("待核对");
     }
     function buttons() {
@@ -86,7 +95,13 @@
       for (const [index, target] of targets.entries()) {
         const operation = operations.get(target.id);
         statuses[index].textContent = targetStatus(target, operation, inputs[index].checked);
-        statuses[index].classList.toggle("target-blocked", operation?.supported === false && operation.blocker !== "notSelected");
+        statuses[index].classList.toggle("target-blocked", operation
+          ? !operation.supported && operation.blocker !== "notSelected"
+          : Boolean(target.writeBlocker || target.configurationState?.state === "unavailable"));
+        const hint = overwriteHints[index];
+        hint.hidden = !inputs[index].checked ||
+          !(operation?.overwriteRequired || target.syncSource?.syncState === "locallyModified");
+        inputs[index].setAttribute("aria-describedby", `target-sync-${index} ${statuses[index].id}${hint.hidden ? "" : ` ${hint.id}`}`);
       }
       const hasBlocked = review.plan?.operations.some(operation => !operation.supported && operation.blocker !== "notSelected");
       preview.hidden = Boolean(review.plan && !hasBlocked && !retryPending);
@@ -130,14 +145,24 @@
       if (disposed || !plan) return null;
       retryPending = false;
       const targetName = operation => clients.name(targets.find(target => target.id === operation.targetId)) || operation.title;
-      const diffs = plan.operations.filter(operation => operation.supported && operation.diff);
+      const diffs = plan.operations.filter(operation => operation.supported && operation.diff)
+        .map(operation => ({ operation, entries: diffEntries(operation.diff) })).filter(({ entries }) => entries.length);
+      const changeCount = diffs.reduce((count, { entries }) => count + entries.reduce((sum, entry) => sum + entry.count, 0), 0);
+      const compactDiffs = changeCount > 0 && changeCount < 3;
+      const diffMarkup = diffs.length ? `<div class="deployment-diffs"><h3>${tr("配置差异")}</h3><ul>${diffs.map(({ operation, entries }) => {
+        const diff = operation.diff;
+        const modelField = [diff.modelsAdded, diff.modelsRemoved, diff.modelsChanged].some(modelCount);
+        return `<li><strong>${escape(targetName(operation))}</strong>${modelField ? `<span class="diff-field">${tr("模型目录")}</span>` : ""}${entries.map(entry => `<span>${escape(entry.label)}</span>`).join("")}</li>`;
+      }).join("")}</ul></div>` : "";
       const overwrites = plan.operations.filter(operation => operation.supported && operation.overwriteRequired);
       const blocked = plan.operations.some(operation => !operation.supported && operation.blocker !== "notSelected");
       body.innerHTML = `${!connection.models.some(model => model.enabled) && plan.operations.some(operation => operation.supported && operation.targetKind !== "github-copilot-app") ? `<p class="inline-error">${tr("空模型目录：将移除本连接的供应商分组。")}</p>` : ""}
       ${blocked ? `<p class="manager-meta">${tr("可取消勾选有阻塞的目标，先更新其余目标。")}</p>` : ""}
-      ${diffs.length ? `<div class="deployment-diffs"><h3>${tr("配置差异")}</h3><ul>${diffs.map(operation => `<li><strong>${escape(targetName(operation))}</strong><span>${escape(diffLines(operation.diff).join(" · "))}</span></li>`).join("")}</ul></div>` : ""}
       ${overwrites.length ? `<div class="app-sync-removal"><p>${tr("这些目标有本地修改：{0}", escape(overwrites.map(targetName).join(", ")))}</p><label class="checkbox-row"><input type="checkbox" data-overwrite-local><span>${tr("我确认用保存的供应商配置覆盖这些本地修改。")}</span></label></div>` : ""}
-      <details class="deployment-write-details"><summary>${tr("写入明细")}</summary><div class="manager-operations">${plan.operations.map(operation => {
+      ${compactDiffs ? diffMarkup : ""}
+      <details class="deployment-write-details"><summary>${tr("写入明细")}</summary>
+      ${compactDiffs ? "" : diffMarkup}
+      <div class="manager-operations">${plan.operations.map(operation => {
         const target = targets.find(target => target.id === operation.targetId);
         return `<article class="manager-operation"><h3>${escape(target ? globalThis.CopilotBYOKManagerClients.name(target) : operation.title)}</h3><p>${escape(operation.description)}</p>${operation.supported ? `<ul>${operation.changes.map(change => `<li>${escape(change)}</li>`).join("")}</ul><p>${escape(manager.policy(operation.targetKind, true))}</p>` : ""}</article>`;
       }).join("")}</div></details>${plan.appScopeConfirmation ? `<p class="manager-meta">${tr("发布后，保存此供应商的变更会自动同步到 Copilot App。")}</p>${connection.hasSecret ? `<p class="inline-error">${tr("Copilot App 会在本地数据库中以明文保存此供应商的密钥，数据库日志和备份也可能保留该密钥。")}</p>` : ""}` : ""}
@@ -208,18 +233,18 @@
         onError(error);
       } finally {
         setApplying(false);
-        inputs.forEach(input => { input.disabled = !targets[Number(input.dataset.targetIndex)].detected; });
+        inputs.forEach(input => { input.disabled = !selectable(targets[Number(input.dataset.targetIndex)]); });
         buttons();
       }
     });
     root.scrollIntoView({ block: "nearest", behavior: "smooth" });
     buttons();
-    if (autoPublish && !reviewBeforePublish()) apply.click();
+    if (autoPublish && !apply.disabled && !reviewBeforePublish()) apply.click();
     else {
       apply.focus({ preventScroll: true });
       void prepareReview();
     }
     return dispose;
   }
-  return { mount, diffLines, targetSelected };
+  return { mount, diffEntries, targetSelected };
 });

@@ -194,7 +194,9 @@ async function main(){
   const visit=async route=>{await page.locator(`#primary-nav [data-route="${route}"]`).click();await page.locator(`#content[data-route="${route}"]`).waitFor();};
   const capture=async name=>{await page.screenshot({path:path.join(output,name+'.png'),fullPage:!(await page.locator('.modal').count())});};
   const geometry=async()=>{
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Horizontal overflow');
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('html, #content, .provider-detail, .app-config-main, .client-card, .modal, .modal-body, .manager-target')]
+      .filter(node=>node.clientWidth>0&&node.scrollWidth>node.clientWidth+1).map(node=>node.id||node.className||node.tagName));
+    assert.deepEqual(overflow,[],'Horizontal overflow in '+await page.locator('#content').getAttribute('data-route'));
     const icons=await page.locator('.app-icon:visible').evaluateAll(elements=>elements.map(element=>{const a=element.getBoundingClientRect(),b=element.querySelector('svg').getBoundingClientRect();return {dx:Math.abs(a.x+a.width/2-b.x-b.width/2),dy:Math.abs(a.y+a.height/2-b.y-b.height/2),ratio:b.width/a.width};}));
     for(const icon of icons){assert.ok(icon.dx<=1&&icon.dy<=1,'Application icon must be centered');assert.ok(icon.ratio>=.7,'Application icon must fill its icon area');}
     const actions=await page.locator('.text-button:visible, .button.ghost:visible, .icon-button:visible').evaluateAll(elements=>elements.map(element=>{const style=getComputedStyle(element);return {border:parseFloat(style.borderTopWidth),background:style.backgroundColor,height:element.getBoundingClientRect().height};}));
@@ -207,14 +209,24 @@ async function main(){
       console.log(JSON.stringify({output,captureOnly:true}));return;
     }
     await geometry();await capture('overview-zh-light');
+    assert.equal(await page.locator('[data-action="publish-config"]:visible').count(),1);
+    assert.equal(await page.locator('#overview-publish-button').isVisible(),true);
     assert.ok(await page.locator('#primary-nav').evaluate(element=>element.getBoundingClientRect().width>180),'Sidebar navigation must fill its pane');
     assert.equal(await page.locator('.app-status-list .status-row').count(),4);
     assert.equal(await page.evaluate(()=>window.__fixture.calls.some(c=>/get_setup_status|get_installation_status/.test(c))),false);
     results.push('Overview: real grouping, no eager installer/account queries');
     await visit('clients');await page.locator('[data-app-group="vscode"] [data-action="toggle-app-group"]').click();
     assert.equal(await page.locator('#instances-vscode .client-card:visible').count(),2);
+    for(const row of await page.locator('#instances-vscode .client-card').all()){
+      const box=await row.boundingBox();assert.ok(box.height<=115,'Collapsed instance details should fit in a compact row');
+    }
     await page.locator('[data-app-group="jetbrains"] [data-action="toggle-app-group"]').click();
     assert.equal(await page.locator('#instances-jetbrains .client-card:visible').count(),2);
+    for(const group of ['cli','copilot-app']){
+      const row=page.locator(`[data-app-group="${group}"]`);
+      assert.equal(await row.locator('.client-card-single').count(),1);
+      assert.equal(await row.locator('[data-action="toggle-app-group"]').count(),0);
+    }
     await geometry();await capture('apps-grouped');results.push('Apps: four families and independent profile targets');
     await visit('connections');await page.locator('#provider-search').fill('团队');
     assert.equal(await page.locator('.provider-list-item').count(),1);await page.locator('#provider-search').fill('');
@@ -223,8 +235,19 @@ async function main(){
     const modelRows=await page.locator('.provider-detail .model-row').evaluateAll(rows=>rows.map(row=>({x:row.getBoundingClientRect().x,y:row.getBoundingClientRect().y,bottom:row.getBoundingClientRect().bottom})));
     assert.ok(modelRows[1].y>=modelRows[0].bottom&&modelRows[1].x===modelRows[0].x,'Model rows must form a vertical list');
     await page.locator('.provider-detail-header [data-action="edit-connection"]').click();await page.locator('.modal.drawer').waitFor();
+    await page.locator('[data-edit-protocol]').click();
+    assert.equal(await page.locator('.connection-advanced').evaluate(details=>details.open),true);
+    await page.locator('.connection-advanced > summary').click();
+    await page.locator('[data-model-fetch]').click();
+    const discovered=page.locator('[data-model-id="synthetic-new"]');
+    await discovered.check();
+    await page.locator('[data-draft-model-list]').getByText('New Model',{exact:true}).waitFor();
+    await discovered.uncheck();
     const box=await page.locator('[data-draft-model="0"]').boundingBox();assert.equal(box.width,17);assert.equal(box.height,17);
     await page.locator('[data-draft-model="0"]').uncheck();
+    await page.emulateMedia({colorScheme:'dark'});
+    assert.equal(await page.locator('[data-draft-model="0"]').isChecked(),false);
+    await page.emulateMedia({colorScheme:'light'});
     await page.locator('.modal-header [data-modal-close]').click();await page.locator('.modal-discard').waitFor();
     await page.locator('[data-keep-editing]').click();
     await page.locator('[data-manual-model-id]').fill('manual-model');await page.locator('[data-manual-model-name]').fill('Manual Model');
@@ -238,6 +261,9 @@ async function main(){
     await page.locator('.provider-detail [data-action="deploy-connection"]').click();await page.locator('#publication-provider').waitFor();
     assert.equal(await page.locator('.manager-route-warning').count(),0);
     assert.equal(await page.locator('[name="deployment-target"][value="cli"]').isChecked(),true);
+    const manualTarget=page.locator('.manager-target:has([value="app"])');
+    assert.equal(await manualTarget.locator('input').isDisabled(),true);
+    await manualTarget.getByText('手动配置 · 不参与本次自动发布',{exact:true}).waitFor();
     assert.doesNotMatch(await page.locator('.manager-targets').innerText(),/providers\.json|主动勾选/);
     for(const input of await page.locator('[name="deployment-target"]:not([value="cli"])').all())await input.uncheck();
     await page.getByRole('button',{name:'确认发布',exact:true}).waitFor();
@@ -269,9 +295,16 @@ async function main(){
     await page.evaluate(()=>window.__fixture.state.connections.find(connection=>connection.id==='north').hasSecret=true);
     results.push('JetBrains: preview explains the missing key on the target card and refreshes on provider change');
     await visit('clients');
-    const appGroup=page.locator('[data-app-group="copilot-app"] .app-config-main');
+    const appGroup=page.locator('[data-app-group="copilot-app"] .client-card-single');
+    const publishApp=async provider=>{
+      if(provider)await appGroup.locator('.app-provider-select').selectOption(provider);
+      await appGroup.locator('[data-action="deploy-client"]').click();
+    };
+    await publishApp('north');
+    await page.locator('.manual-steps').getByText('Northstar',{exact:true}).waitFor();
+    await page.locator('.modal-header [data-modal-close]').click();
     await appGroup.locator('[data-action="app-sync-enable"]').click();
-    await appGroup.locator('[data-action="publish-family"]').waitFor();
+    await appGroup.getByRole('button',{name:'发布到此实例',exact:true}).waitFor();
     assert.equal(await page.locator('[data-app-sync-panel]').count(),0);
     const beforeApp=await page.evaluate(()=>window.__fixture.calls.filter(c=>c==='apply_deployment_plan').length);
     await page.evaluate(()=>Object.assign(window.__fixture.state.clients.find(c=>c.id==='app'),{supportsWrite:false,status:'read-only'}));
@@ -282,8 +315,7 @@ async function main(){
     await page.locator('.modal-header [data-modal-close]').click();
     await visit('clients');
     await page.evaluate(()=>window.__fixture.appRunning=true);
-    await appGroup.locator('[data-action="publish-family"]').click();
-    await page.locator('#publication-provider').selectOption('north');
+    await publishApp('north');
     await page.locator('[name="deployment-target"][value="vscode:stable:default"]').check();
     await page.getByText('退出 Copilot App 后重新核对。',{exact:true}).waitFor();
     await page.locator('.manager-target:has([value="vscode:stable:default"])').getByText('可自动发布',{exact:true}).waitFor();
@@ -299,7 +331,7 @@ async function main(){
     const appPublish=await page.evaluate(()=>window.__fixture.state.deployments.slice(0,2).map(record=>record.targetId));
     assert.deepEqual(new Set(appPublish),new Set(['app','vscode:stable:default']));
     assert.deepEqual(await page.evaluate(()=>window.__fixture.sync.selectedConnectionIds),['north']);
-    await appGroup.locator('[data-action="publish-family"]').waitFor();
+    await appGroup.getByRole('button',{name:'发布到此实例',exact:true}).waitFor();
     results.push('App: default selection after enabling, automatic review, close-and-retry and one confirmation');
     const codeCard=page.locator('[data-client-id="vscode:stable:default"]');
     await codeCard.locator('.app-provider-select').selectOption('north');
@@ -312,19 +344,15 @@ async function main(){
       app.sources=app.sources.filter(source=>source.connectionId!=='north');
     });
     await page.locator('#refresh-button').click();
-    await appGroup.locator('[data-action="publish-family"]').click();
-    await page.locator('#publication-provider').selectOption('north');
+    await publishApp('north');
     const recreate=page.getByText('此供应商已在 App 内删除，确认发布后将重新创建。',{exact:true});
     await recreate.waitFor();
     await page.locator('.modal-header [data-modal-close]').click();
     assert.equal(await page.evaluate(()=>window.__fixture.state.clientConfigurations.find(config=>config.targetId==='app').sources.some(source=>source.connectionId==='north')),false);
-    const appExpand=appGroup.locator('[data-action="toggle-app-group"]');
-    if(await appExpand.getAttribute('aria-expanded')==='false')await appExpand.click();
     await page.locator('[data-client-id="app"] [data-action="manage-existing-providers"]').click();
     await page.getByText('仅有管理器的同步记录',{exact:true}).waitFor();
     await page.locator('.modal-header [data-modal-close]').click();
-    await appGroup.locator('[data-action="publish-family"]').click();
-    await page.locator('#publication-provider').selectOption('north');
+    await publishApp('north');
     await recreate.waitFor();
     await page.getByRole('button',{name:'确认发布',exact:true}).click();
     await page.locator('.modal').waitFor({state:'detached'});
@@ -345,8 +373,9 @@ async function main(){
     assert.deepEqual(await page.locator('.status-row > .status-pill').allTextContents(),['已配置','已配置','已配置','已配置']);
     assert.equal(await page.locator('.status-row .sync-status').count(),0);
     await visit('clients');
-    assert.deepEqual(await page.locator('.app-config-main > .status-pill').allTextContents(),['已配置','已配置','已配置','已配置']);
-    assert.equal(await page.locator('.app-config-main .sync-status').count(),0);
+    const familyCards=page.locator('.app-config-main > .status-pill, .client-card-single .client-header > .status-pill');
+    assert.deepEqual(await familyCards.allTextContents(),['已配置','已配置','已配置','已配置']);
+    assert.equal(await page.locator('.app-config-main .sync-status, .client-card-single .sync-status').count(),0);
     assert.equal((await appGroup.locator('.current-source').innerText()).trim(),'Northstar · 2 个模型');
     await visit('overview');
     await page.evaluate(()=>{window.__fixture.state.clientConfigurations.find(c=>c.targetId==='app').state='unavailable';});
@@ -355,19 +384,46 @@ async function main(){
     await page.locator('#refresh-button').click();await page.waitForFunction(()=>document.querySelectorAll('.status-row > .status-pill.configured').length===4);
     await capture('unified-app-text');
     results.push('App text: canonical names/order and one configuration vocabulary; sync success never masks read errors');
-    await visit('about');const before=await page.evaluate(()=>window.__fixture.calls.length);
-    await page.locator('[data-theme-value][data-value="dark"]').click();
-    assert.equal(await page.evaluate(()=>window.__fixture.calls.length),before);
-    await page.locator('[data-interface-language]').selectOption('en');
-    await capture('about-en-dark');
-    for(const viewport of [{width:1180,height:760},{width:960,height:640}]){
-      await page.setViewportSize(viewport);
-      for(const route of ['overview','connections','clients','about']){await visit(route);await geometry();}
-      results.push(`English/dark layout: ${viewport.width}x${viewport.height}`);
+    await page.evaluate(()=>{
+      const north=window.__fixture.state.connections.find(c=>c.id==='north');
+      north.name='Northstar 供应商 '+('LongProviderName'.repeat(8));
+      north.baseUrl='https://north.example.invalid/v1/'+('long-endpoint-segment'.repeat(11));
+    });
+    await page.locator('#refresh-button').click();
+    for(const locale of ['zh-CN','en'])for(const theme of ['light','dark']){
+      await visit('about');
+      await page.locator('[data-interface-language]').selectOption(locale);
+      const before=await page.evaluate(()=>window.__fixture.calls.length);
+      await page.locator(`[data-theme-value][data-value="${theme}"]`).click();
+      assert.equal(await page.evaluate(()=>window.__fixture.calls.length),before);
+      if(locale==='en'&&theme==='dark')await capture('about-en-dark');
+      for(const viewport of [{width:960,height:640},{width:1180,height:760},{width:1280,height:720},{width:1440,height:900}]){
+        await page.setViewportSize(viewport);
+        for(const route of ['overview','connections','clients','about']){await visit(route);await geometry();}
+        await visit('overview');
+        await page.locator('#overview-publish-button').click();
+        await page.locator('#deployment-preview .deployment-write-details').waitFor();
+        await geometry();
+        await page.locator('.modal-header [data-modal-close]').click();
+        await visit('connections');
+        await page.locator('[data-action="select-provider"][data-id="north"]').click();
+        await geometry();
+        await page.locator('.provider-detail-header [data-action="edit-connection"]').click();
+        await geometry();
+        const drawer=page.locator('.modal.drawer');
+        const boxes=await Promise.all(['.modal-body','[data-manual-model-id]','.editor-model-row','#save-connection','.modal-footer']
+          .map(selector=>drawer.locator(selector).first().boundingBox()));
+        const [body,manual,model,save,footer]=boxes;
+        const secondModel=await drawer.locator('.editor-model-row').nth(1).boundingBox();
+        const label=`${locale}/${theme}/${viewport.width}x${viewport.height}`;
+        for(const field of [manual,model,secondModel])assert.ok(field.y>=body.y&&field.y+field.height<=body.y+body.height,label+' model controls must be above the fold');
+        assert.ok(save.y>=body.y+body.height&&save.y+save.height<=viewport.height&&
+          Math.abs(footer.y+footer.height-viewport.height)<=1,label+' save footer must stay pinned to the bottom');
+        if(locale==='en'&&theme==='dark'&&viewport.width===960)await capture('editor-en-small');
+        await page.locator('.modal-header [data-modal-close]').click();
+        results.push(`Layout: ${label}, four pages and publication/editor dialogs`);
+      }
     }
-    await visit('connections');await page.locator('.provider-detail-header [data-action="edit-connection"]').click();
-    await geometry();const saveBox=await page.locator('#save-connection').boundingBox();assert.ok(saveBox.y+saveBox.height<=page.viewportSize().height);await capture('editor-en-small');
-    await page.locator('.modal-header [data-modal-close]').click();
     await page.evaluate(()=>{
       const {state,sync,calls}=window.__fixture;
       state.connections=[];state.clientConfigurations.forEach(c=>{c.sources=[];});
@@ -378,7 +434,7 @@ async function main(){
     await page.locator('#refresh-button').click();
     await visit('clients');
     await appGroup.getByRole('button',{name:'Enable sync',exact:true}).click();
-    await appGroup.locator('[data-action="publish-family"]').click();
+    await appGroup.locator('[data-action="add-connection"]').click();
     await page.locator('#connection-name').fill('First provider');
     await page.locator('input[name="baseUrl"]').fill('https://first.example.invalid/v1');
     await page.locator('[data-manual-model-id]').fill('first-model');
@@ -386,7 +442,7 @@ async function main(){
     await page.locator('#save-connection').click();
     await page.locator('.modal').waitFor({state:'detached'});
     await visit('clients');
-    await appGroup.locator('[data-action="publish-family"]').click();
+    await publishApp('created-provider');
     await page.getByText('After publishing, saved changes to this provider sync to Copilot App.').waitFor();
     assert.deepEqual(await page.evaluate(()=>window.__fixture.sync.selectedConnectionIds),[]);
     await page.locator('#apply-deployment').click();
@@ -541,11 +597,18 @@ async function main(){
       const roster=page.locator('.status-row > .status-pill');
       await page.waitForFunction(expected=>[...document.querySelectorAll('.status-row > .status-pill')].map(node=>node.textContent).join('|')===Array(4).fill(expected).join('|'),label);
       assert.deepEqual(await roster.allTextContents(),Array(4).fill(label));
+      if(!writable){
+        await page.locator('#overview-publish-button').click();
+        const targets=page.locator('.manager-target');
+        assert.equal(await targets.locator('input:disabled').count(),4);
+        assert.deepEqual(await targets.locator('[data-target-status]').allTextContents(),Array(4).fill('此配置格式暂不支持'));
+        await page.locator('.modal-header [data-modal-close]').click();
+      }
       await visit('clients');
       for(const button of await page.locator('[data-action="toggle-app-group"]').all())if(await button.getAttribute('aria-expanded')==='false')await button.click();
-      assert.deepEqual(await page.locator('.app-config-main > .status-pill').allTextContents(),Array(4).fill(label));
+      assert.deepEqual(await familyCards.allTextContents(),Array(4).fill(label));
       assert.deepEqual(await page.locator('.client-card:visible .client-header > .status-pill').allTextContents(),Array(4).fill(label));
-      assert.equal(await page.locator('.app-config-main [data-action="publish-family"]').count(),writable?4:0);
+      assert.equal(await page.locator('.client-card [data-action="deploy-client"]').count(),writable?4:1);
       if(hasProviders){
         assert.equal(await page.locator('.client-card:visible [data-action="manage-existing-providers"]').count(),4);
         const appCard=page.locator('[data-client-id="app"]');
@@ -600,8 +663,6 @@ async function main(){
       assert.match(await row.innerText(), /2 个模型/);
       assert.equal(await row.getByText('同步受文件权限限制', { exact: true }).count(), 0);
       await visit('clients');
-      const toggle = page.locator('[data-app-group="copilot-app"] [data-action="toggle-app-group"]');
-      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
       await page.locator('.client-card[data-client-id="app"] [data-action="manage-existing-providers"]').click();
       await page.getByRole('dialog').getByText('Shared catalog fixture', { exact: true }).waitFor();
       assert.equal(await page.locator('[data-existing-delete]').count(), 0);
@@ -609,7 +670,7 @@ async function main(){
       if (enabled) {
         const calls = () => page.evaluate(() => window.__fixture.calls.filter(name => name === 'apply_deployment_plan').length);
         const before = await calls();
-        await appGroup.locator('[data-action="publish-family"]').click();
+        await publishApp(await page.evaluate(()=>window.__fixture.state.connections[0].id));
         await page.locator('[data-app-storage-protection]').waitFor();
         assert.equal(await page.locator('[name="deployment-target"][value="app"]').isChecked(), true);
         assert.equal(await calls(), before);
@@ -620,6 +681,11 @@ async function main(){
       }
     }
     results.push('Shared-readable App catalogs show actual providers and use the normal confirmed publication for storage protection');
+    await page.evaluate(()=>{window.__fixture.state.deploymentRecovery='Fixture journal requires review';});
+    await page.locator('#refresh-button').click();await visit('overview');
+    await page.locator('.core-recovery [data-action="preview-recovery"]').waitFor();
+    assert.equal(await page.locator('#overview-publish-button').isDisabled(),true);
+    results.push('Recovery remains accessible while publication is disabled');
     await checkProviderUpdates(browser, origin, errors);
     results.push('Provider changes: default pending selection, overwrite confirmation, skipped result and single-target retry');
     assert.deepEqual(errors,[]);

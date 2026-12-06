@@ -4,7 +4,7 @@ const i18n = require("../i18n.js");
 const clients = require("../client-presentation.js");
 const manager = require("../manager-ui.js");
 const workspace = require("../workspace-ui.js");
-const { diffLines, targetSelected } = require("../inline-deployment.js");
+const { diffEntries, targetSelected } = require("../inline-deployment.js");
 
 const connection = { id: "provider", name: "Provider <one>", baseUrl: "https://example.invalid/v1", protocol: "responses", enabled: true, models: [{ enabled: true }] };
 const target = (id, kind = "vs-code-copilot") => ({ id, name: id, kind, detected: true, supportsWrite: true, status: "available" });
@@ -45,10 +45,12 @@ test("provider, overview and Apps highlight changes and show the same update ent
   assert.equal(manager.pendingUpdates({ ...snapshot, deploymentRecovery: "recovery" }).length, 0);
 });
 
-test("update defaults select pending targets, and retry keeps its reviewed target IDs", () => {
+test("publication, update and retry defaults require an explicit selection to overwrite local changes", () => {
   const decorated = snapshot.clients.map(client => ({ ...client, syncSource: clients.syncSource(client, snapshot, connection.id) }));
   assert.deepEqual(decorated.filter(client => targetSelected(client, null, "update")).map(client => client.id), [pending.id]);
-  assert.deepEqual(decorated.filter(client => targetSelected(client, [local.id], "retry")).map(client => client.id), [local.id]);
+  assert.deepEqual(decorated.filter(client => targetSelected(client, null, "publish")).map(client => client.id), [pending.id, current.id, app.id]);
+  assert.deepEqual(decorated.filter(client => targetSelected(client, [local.id, pending.id], "retry")).map(client => client.id), [pending.id]);
+  assert.equal(targetSelected({ ...app, manualApp: true }, [app.id], "publish"), false);
   assert.equal(targetSelected({ ...pending, detected: false }, [pending.id], "retry"), false);
 });
 
@@ -84,7 +86,8 @@ test("a read-only App catalog stays configured on every page, independently of w
   const history = { ...state, clientConfigurations: [historyOnly] };
   assert.equal(clients.configurationState(app, history).state, "recordOnly");
   assert.match(workspace.overviewRows(history, {}, true), /待重新发布/);
-  assert.match(workspace.appRows(history, enabled, true, new Set(), () => ""), /data-action="publish-family"[^>]*>重新发布/);
+  assert.match(workspace.appRows(history, enabled, true, new Set(), (client, single) =>
+    workspace.instanceCard(client, history, enabled, true, undefined, single)), /data-action="deploy-client"[^>]*>重新发布到此实例/);
   historyOnly.state = "unavailable";
   assert.equal(clients.configurationState(app, history).state, "unavailable");
 });
@@ -130,12 +133,13 @@ test("semantic review renders only allowlisted booleans and bounded counts in bo
   const diff = { endpointChanged: true, protocolChanged: true, nameChanged: true, modelsAdded: 2, modelsRemoved: 1, modelsChanged: 3, credentialChanged: true, headers: "SECRET-FIXTURE", providerAdded: "SECRET-FIXTURE" };
   for (const locale of ["en", "zh-CN"]) {
     i18n.setLocale(locale, { persist: false });
-    const lines = diffLines(diff);
+    const entries = diffEntries(diff), lines = entries.map(entry => entry.label);
     assert.equal(lines.length, 7);
+    assert.equal(entries.reduce((n, entry) => n + entry.count, 0), 10);
     assert.doesNotMatch(lines.join(" "), /SECRET-FIXTURE/);
     assert.match(lines.join(" "), locale === "en" ? /API key changed/ : /API 密钥变更/);
   }
-  assert.deepEqual(diffLines({ modelsAdded: 999, modelsRemoved: "2", modelsChanged: -1 }), [i18n.t("无配置差异")]);
+  assert.deepEqual(diffEntries({ modelsAdded: 999, modelsRemoved: "2", modelsChanged: -1 }), []);
 });
 
 test("recent results retry unresolved targets individually and preserve remaining failures across retries", () => {

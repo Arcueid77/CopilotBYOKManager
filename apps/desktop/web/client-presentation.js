@@ -15,7 +15,7 @@
     return platform ? tr("GitHub Copilot · {0}", platform) : kind;
   }
 
-  function name(client) {
+  function name(client, { includeDefaultProfile = true } = {}) {
     if (!client) return "";
     if (["copilot-cli", "github-copilot-app"].includes(client.kind)) return surfaceName(client.kind);
     if (client.kind === "jetbrains-copilot") {
@@ -29,7 +29,7 @@
     if (!/^vscode:(stable|insiders):/.test(client.id)) return surfaceName(client.kind);
     const edition = client.id.startsWith("vscode:insiders:") ? "VS Code Insiders" : "VS Code";
     const base = tr("GitHub Copilot · {0}", edition);
-    if (client.id.endsWith(":default")) return base;
+    if (client.id.endsWith(":default")) return includeDefaultProfile ? tr("{0} · {1}", base, tr("默认配置文件")) : base;
     if (agents(client)) return tr("{0} · {1}", base, "Agents");
     const prefix = edition === "VS Code" ? "Visual Studio Code · " : "Visual Studio Code Insiders · ";
     return tr("{0} · {1}", base, client.name.startsWith(prefix) ? client.name.slice(prefix.length) : client.name);
@@ -116,7 +116,7 @@
 
   function ordered(snapshot) {
     return visible(snapshot.clients).slice().sort((left, right) => rank(left, snapshot) - rank(right, snapshot)
-      || name(left).localeCompare(name(right), i18n.locale(), { numeric: true }) || left.id.localeCompare(right.id));
+      || name(left, { includeDefaultProfile: false }).localeCompare(name(right, { includeDefaultProfile: false }), i18n.locale(), { numeric: true }) || left.id.localeCompare(right.id));
   }
 
   function stateLabel(state) {

@@ -211,7 +211,9 @@
       if (hadSelections) modelsField.dispatchEvent(new Event("input", { bubbles: true }));
       catalog = []; selected.clear(); results.hidden = true;
       panel.dataset.status = "idle";
-      text(native ? (hadSelections ? tr("端点设置已改变，目录勾选已清除；已配置和手动模型保留。") : tr("填好端点和密钥后可获取目录；已配置模型会保留。")) : tr("浏览器试用不请求供应商接口，请手动填写模型 ID。"));
+      if (hadSelections) text(tr("端点设置已变更，已清除目录勾选。"));
+      else if (!native) text(tr("请手动添加模型。"));
+      else text(ready() ? "" : tr("填写端点后获取模型。"));
     }
     const fields = ["baseUrl", "apiKey", "providerKind", "protocol", "headers", "clearSecret"].map(name => form.elements[name]).filter(Boolean);
     for (const field of fields) {

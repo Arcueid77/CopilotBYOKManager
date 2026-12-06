@@ -1,6 +1,6 @@
 # CopilotBYOKManager implementation status
 
-Updated 2026-12-03 for the v0.4.0 installation and updates candidate. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+Updated 2026-12-06 for the v0.4.1 workspace refinement. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
 
 ## 2026-12-03 · Installation and updates for 0.4
 
@@ -155,21 +155,28 @@ Technical detail: [architecture](architecture.md), [hardening](hardening-handoff
 
 ## Current interface
 
-- Top navigation: **Overview / Providers / Apps / About**, or **总览 / 供应商 / 应用 / 关于**. No More menu. Usage/Billing/authorization/Resources UI is not loaded or queried by the core shell; implementations/data and backend tests remain.
-- Overview: first-provider or publication next steps, needed actions, app/profile current-configuration rows, a provider summary and persistent per-target result. Full provider cards belong on Providers. Recovery is visible on every page and precedes normal writes; View app locates the exact app. Component detection/install states remain on Apps with their details and read-only Detect again controls, without an Overview task.
-- Connection editor: common fields first; provider/protocol/header options expand separately. Catalog checkboxes immediately join the editable draft and are saved by Save connection, without a second Add selected step or automatic full selection. Original/manual entries, disabled flags, identities and capabilities are preserved. Save errors remain visible and retain the form.
-- Dialogs: initial focus, contained Tab/Shift+Tab navigation, Escape when idle, focus restoration, background isolation, and protection against replacing an unsaved editor. Async callbacks belong to the actual dialog instance; resource preview/apply prevents misleading dismissal. Dirty tracking never serializes passwords or other form contents.
-- Apps: direct per-app provider selection and single-target publication with optional View changes; multiple providers require an explicit selection. Choices survive language redraw/navigation; changing a choice invalidates idle review. App manual setup binds that exact provider. Installation/account detail is expandable, not a mandatory large preamble. Publication/revocation history is expandable on Providers and Apps.
+- The sidebar shows **Overview / Providers / Apps / About** in English and **总览 / 供应商 / 应用 / 关于** in Simplified Chinese.
+- **Overview** keeps the shared **Publish configuration** action in the header. Review takes priority in the summary and lists each provider, affected instance and reason from the current configuration comparison. **Review and update** opens that provider's review. The app status list, saved providers and latest per-target results remain visible. Recovery and its review action appear on all four pages.
+- **Providers** opens an editor drawer with the current protocol alongside the name, a model catalog action, a manual model entry and the model list. Checked catalog models join the draft. The draft retains original IDs, capabilities and enabled flags. Recommended model, bulk editing and advanced options remain available. The footer stays visible while the form scrolls.
+- **Apps** shows single instances directly. Multi-instance families expand into rows with the installed profile, current providers and configuration status. VS Code Stable and Insiders show a profile suffix. **Publish to all instances** is scoped to its family and **Publish to this instance** uses that row's selected provider. App setup guidance uses the selected provider. Installation, app details and publication history expand as needed.
+- **Dialogs** keep keyboard focus within the active dialog and return it to the opener when closed. Escape closes idle dialogs. Unsaved forms require a discard decision. Async responses belong to the originating dialog.
 - Installation: separate completed/current/queued component rows with phase, approximate byte progress and elapsed time. Active dialogs reject replacement/dismissal and repeated cancellation. Results retain completed components after cancellation. Live counters remain in memory, with no persistence schema migration. [Implementation and provenance](installer-support.md).
 - Extended Usage/Resources: their implementations, unknown/decimal/privacy contracts and tests remain, but their controls are not exposed in the core edition. The [feature record](feature-availability.md) has no promised launch dates.
-- Publication: pending apply blocks navigation/refresh/dismissal, and failures retain guidance with a consumed preview. Closing an idle preview restores its opener; completion focuses persistent per-target results. VS Code/JetBrains model selection, CLI new-session guidance, and the exact Connection's App manual guide remain distinct.
+- **Publication and updates** preselect pending changes within scope and leave instances with local edits unchecked. Selecting a locally edited instance shows the overwrite requirement on its card. Manual App and unsupported targets show their reason and disable selection. The update dialog names the provider and review count. One or two changes appear directly, with larger diffs and write details under **Write details**. Target changes require a fresh preview. Overwrite, CLI, App scope and recovery continue through their existing confirmations.
 - Appearance/help: Light/Dark/System, early saved preference and live system following only in System mode. Changes are CSS-only, preserving drafts and previews without IPC. About includes manual/feedback links, an offline planned-feature record and local storage/recovery details.
 - Windows window lifetime: default close-to-tray with a saved Tray/Exit choice on About; left-click restore, localized right-click Open main window / Exit menu, and repeat-launch wakeup. Only a readable Tray preference, registered tray and successful hide retain background execution; other main close paths use normal Tauri exit. Ordinary minimize uses the taskbar. Preference damage keeps the original file and exits; unknown observations remain unknown. Unrestricted menu/tray permissions are excluded from the WebView.
-- Layout: shared header/content gutters and equal-height toolbar controls; bottom-aligned provider actions; app identity, status, provider selector/action and information footer use consistent rows. Overview has a grouped app-status panel and paired summary/result panels; About groups identity, preferences and help. Dialog headers/footers stay visible while the form body scrolls. The four routes and explicit target selection remain; ordinary publication uses one click, while CLI publication and group removal retain review/confirmation.
 
 ## Validation evidence
 
 Evidence must stay attached to the source and validation layer that produced it. Tests use temporary data and fake external services. Private runtime reports remain outside Git; the reviewed, synthetic README screenshots are checked in with [provenance](images/README.md).
+
+### Four-page UX refinement — 2026-12-06
+
+The working tree is based on `1808b01` at version 0.4.0. The following local checks passed.
+
+- `npm run check:web` (115 tests), `npm run check:version`, `npm run test:release` (29 tests), `npm run check:docs` and `git diff --check`.
+- `cargo fmt --all -- --check`, `cargo test --workspace --locked` (384 tests) and `cargo clippy --workspace --all-targets --locked -- -D warnings` on Rust 1.88.0.
+- `node scripts/check-workspace.cjs` (35 cases). This includes 16 layout combinations across English and Simplified Chinese, light and dark themes, and 960×640, 1180×760, 1280×720 and 1440×900. The drawer check includes long provider names and endpoints, the manual model entry, the first two model rows and the save footer. The interaction checks use the browser fallback and a mock native API. Client runtime acceptance remains tracked below.
 
 ### Copilot App workflow documentation — 2026-10-31
 

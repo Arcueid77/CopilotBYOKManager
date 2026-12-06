@@ -1,14 +1,14 @@
 # Interface screenshot provenance
 
-Captured 2026-11-03 from the 0.2.3 release-candidate `apps/desktop/web/` source, based on `f96970c` plus the reviewed workspace changes. These are **browser fallback previews with simulated data**. Exact package source is recorded in Release metadata.
+Captured 2026-12-06 from the 0.4.0 frontend at `1808b01` with the four-page UX changes in the working tree. The screenshots show the browser fallback at 1440×1024 with simulated data.
 
 | Files | View |
 | --- | --- |
-| `overview-en.png`, `overview-zh-CN.png` | Four-page Overview, light theme |
+| `overview-en.png`, `overview-zh-CN.png` | Overview with the instance review list, light theme |
 | `provider-en.png`, `provider-zh-CN.png` | Provider editing drawer, light theme |
-| `publication-en.png`, `publication-zh-CN.png` | Shared publication dialog and native-plan-controller review, dark theme |
+| `publication-en.png`, `publication-zh-CN.png` | Shared publication dialog with the model change, local edit and manual App statuses, dark theme |
 
-The fixture uses `Example Provider`, `https://api.example.com/v1`, fictional model IDs, empty API key, synthetic app labels and no personal paths/accounts. The current UI and captured review identify browser/demo state. No native bridge, real configuration write, model request or login is used.
+The fixture uses `Example Provider`, example endpoints and fictional model IDs. VS Code Insiders has a pending model addition, CLI has a local endpoint edit and Copilot App uses manual setup. The API key field is empty. The script opens the simulated preview and stops before applying it.
 
 Reproduce with an already installed Playwright module and browser executable:
 
@@ -18,6 +18,6 @@ $env:COPILOT_BYOK_MANAGER_BROWSER = '<absolute path to a supported Chromium brow
 node scripts/capture-readme.cjs
 ```
 
-The script serves only the current frontend on an ephemeral localhost port, uses fresh isolated browser contexts, blocks non-local requests and records three views in each language. It also checks the packaged icon and sidebar bounds in 18 combinations: English/Chinese, Light/Dark/System and 960/1180/1440px widths. No browser is installed and no normal browser profile is accessed. Inspect all six images for layout/privacy after changes. Keep the preview disclosure in README.
+The script serves the frontend on a temporary loopback port, uses fresh browser contexts and blocks non-local requests. It checks the icon and sidebar in 18 combinations of two languages, Light/Dark/System and 960/1180/1440 px widths, then captures three views in each language.
 
-For isolated layout and interaction checks, run `node scripts/check-workspace.cjs` (also available through `check-layout.cjs`) with the same browser/module settings. `COPILOT_BYOK_MANAGER_CAPTURE_DIR` selects a unique output prefix under which captures are created; the default is ignored `target/workspace-review-*`. `--capture-only` captures the four pages without submitting fixture actions. The normal suite uses an in-memory synthetic native API, covers grouped instances, model saving, explicit CLI review, App sync consent, current-state errors and shared app naming, plus English/dark 1180×760 and 960×640 layouts. It never connects to a real native bridge, installs software, sends provider requests or reads real client configuration.
+For interaction and layout checks, run `node scripts/check-workspace.cjs` with the same browser settings. `COPILOT_BYOK_MANAGER_CAPTURE_DIR` sets the output prefix. The default `target/workspace-review-*` is ignored by Git. The suite uses a mock native API and checks the four routes, publication dialog and provider drawer in both languages and themes at 960×640, 1180×760, 1280×720 and 1440×900. `--capture-only` captures the four pages.

@@ -18,18 +18,27 @@ const server = http.createServer((req, res) => {
 function seedPreview() {
   const now = '2026-11-03T00:00:00Z';
   const model = (id, name) => ({ id, modelId: id, name, enabled: true, capabilities: { toolCalling: true, vision: null, reasoning: null, contextWindow: null, maxOutputTokens: null } });
+  const connection = { id: 'example-provider', name: 'Example Provider', enabled: true, baseUrl: 'https://api.example.com/v1', providerKind: 'openai', protocol: 'chat-completions', headers: {}, models: [model('example-code', 'Example Code'), model('example-chat', 'Example Chat')], secretRef: null, hasSecret: false, createdAt: now, updatedAt: now };
+  const current = { name: connection.name, endpoint: connection.baseUrl, protocol: connection.protocol, providerKind: connection.providerKind,
+    headerRevision: 0, hasSecret: false, secretRevision: 0, models: connection.models.map(({ modelId, name, capabilities }) => ({ modelId, name, capabilities })) };
+  const previous = { ...current, models: current.models.slice(0, 1) };
+  const configurations = [
+    ['vscode:stable:default', current, current],
+    ['vscode:insiders:default', previous, previous],
+    ['copilot-cli:user-environment', { ...current, endpoint: 'https://local.example.invalid/v1' }, current],
+  ].map(([targetId, demoLive, demoBaseline]) => ({ targetId, state: 'available', sources: [
+    { connectionId: connection.id, name: connection.name, modelCount: demoLive.models.length, demoLive, demoBaseline },
+  ] }));
   sessionStorage.setItem('copilot-byok-manager-demo', JSON.stringify({ version: 2, statePath: 'Browser preview — simulated data only', stateRecovery: null,
     usageDb: { state: 'unavailable', detail: 'Preview only', path: null, schemaVersion: null },
-    connections: [{ id: 'example-provider', name: 'Example Provider', enabled: true, baseUrl: 'https://api.example.com/v1', providerKind: 'openai', protocol: 'chat-completions', headers: {}, models: [model('example-code', 'Example Code'), model('example-chat', 'Example Chat')], secretRef: null, hasSecret: false, createdAt: now, updatedAt: now }],
+    connections: [connection],
     clients: [
       { id: 'vscode:stable:default', kind: 'vs-code-copilot', name: 'VS Code · Default', detail: 'Simulated profile', path: 'Example VS Code profile', detected: true, supportsWrite: true, status: 'available' },
+      { id: 'vscode:insiders:default', kind: 'vs-code-copilot', name: 'Visual Studio Code Insiders · Default', detail: 'Simulated Insiders profile', path: 'Example Insiders profile', detected: true, supportsWrite: true, status: 'available' },
       { id: 'copilot-cli:user-environment', kind: 'copilot-cli', name: 'GitHub Copilot CLI', detail: 'Simulated multi-provider registry', path: '~/.copilot/providers.json', detected: true, supportsWrite: true, status: 'available' },
       { id: 'github-copilot-app:local', kind: 'github-copilot-app', name: 'GitHub Copilot App', detail: 'Manual guidance only', path: 'Example App installation', detected: true, supportsWrite: false, status: 'read-only' },
       { id: 'jetbrains:local', kind: 'jetbrains-copilot', name: 'JetBrains GitHub Copilot', detail: 'Synthetic missing profile', path: null, detected: false, supportsWrite: false, status: 'not-installed' },
-    ], deployments: [], clientConfigurations: [
-      { targetId: 'vscode:stable:default', state: 'available', sources: [{ connectionId: 'example-provider', name: 'Example Provider', modelCount: 2 }] },
-      { targetId: 'copilot-cli:user-environment', state: 'available', sources: [{ connectionId: 'example-provider', name: 'Example Provider', modelCount: 2 }] },
-    ],
+    ], deployments: [], clientConfigurations: configurations,
   }));
 }
 (async () => {
@@ -77,12 +86,15 @@ function seedPreview() {
       assert.equal(await page.locator('#connection-name').inputValue(), 'Example Provider');
       await page.screenshot({ path: path.join(output, `provider-${locale}.png`), fullPage: false });
       await page.keyboard.press('Escape');
-      await theme('dark'); await visit('connections');
-      await page.locator('.provider-detail [data-action="deploy-connection"]').click();
-      await page.locator('#deployment-preview .deployment-write-details').waitFor();
+      await theme('dark');
+      await page.locator('#overview-publish-button').click();
+      const local = page.locator('[name="deployment-target"][value="copilot-cli:user-environment"]');
+      const manual = page.locator('[name="deployment-target"][value="github-copilot-app:local"]');
+      assert.equal(await local.isChecked(), false);
+      assert.equal(await manual.isDisabled(), true);
+      await page.locator('#preview-deployment').click();
+      await page.locator('#deployment-preview > .deployment-diffs').waitFor();
       await page.waitForFunction(() => !document.querySelector('#apply-deployment').disabled);
-      await page.locator('#deployment-preview summary').first().click();
-      await page.locator('#inline-deployment').scrollIntoViewIfNeeded();
       await page.locator('.modal').screenshot({ path: path.join(output, `publication-${locale}.png`) });
       // Do not press Apply: screenshots demonstrate review, never request success.
       assert.deepEqual(errors, []);

@@ -24,12 +24,15 @@ test("Agents is hidden only when the same edition's Chat actually shares its wri
   const chat = target("vscode:stable:default", { kind: "vs-code-copilot", name: "Visual Studio Code · Default", path: "same.json" });
   const agents = { ...chat, id: "vscode:stable:profile:builtin/agents", name: "Visual Studio Code · Agents" };
   assert.deepEqual(clients.visible([agents, chat]), [chat]);
-  assert.equal(clients.name(chat), "GitHub Copilot · VS Code");
-  assert.equal(clients.name({ ...chat, id: "vscode:insiders:default" }), "GitHub Copilot · VS Code Insiders");
+  assert.equal(clients.name(chat), "GitHub Copilot · VS Code · 默认配置文件");
+  assert.equal(clients.name({ ...chat, id: "vscode:insiders:default" }), "GitHub Copilot · VS Code Insiders · 默认配置文件");
   for (const separate of [{ ...agents, path: "independent.json" }, { ...agents, supportsWrite: false }, { ...agents, detected: false }, { ...agents, id: "vscode:insiders:profile:builtin/agents" }]) assert.equal(clients.visible([chat, separate]).length, 2);
   assert.deepEqual(clients.visible([agents]), [agents]);
   const named = { ...chat, id: "vscode:stable:profile:work", name: "Visual Studio Code · Work <team>" };
   assert.equal(clients.name(named), "GitHub Copilot · VS Code · Work <team>");
+  const insiders = { ...chat, id: "vscode:insiders:default" };
+  assert.deepEqual(clients.ordered({ clients: [named, insiders, chat] }).map(client => client.id),
+    [chat.id, named.id, insiders.id]);
 });
 
 test("an unreadable configuration, disabled installation and unsupported format stay distinct", () => {

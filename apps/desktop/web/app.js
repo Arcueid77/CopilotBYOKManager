@@ -164,14 +164,14 @@
     if (home) home.innerHTML = workspace.overviewRows(snapshot, data, isDesktop);
     for (const group of workspace.groups(snapshot)) {
       const element = [...content.querySelectorAll("[data-app-group]")].find(node => node.dataset.appGroup === group.id);
-      if (element) element.querySelector(".app-config-main").innerHTML = workspace.groupHeader(group, snapshot, data, isDesktop, expandedAppGroups.has(group.id));
+      if (element && group.members.length > 1) element.querySelector(".app-config-main").innerHTML = workspace.groupHeader(group, snapshot, data, isDesktop, expandedAppGroups.has(group.id));
     }
     for (const card of content.querySelectorAll(".client-card[data-client-id]")) {
       const client = snapshot.clients.find(value => value.id === card.dataset.clientId);
       if (!client) continue;
       const expanded = [".app-details", ".manager-extra-sources"].filter(selector => card.querySelector(selector)?.open);
       const template = document.createElement("template");
-      template.innerHTML = clientCard(client);
+      template.innerHTML = clientCard(client, card.classList.contains("client-card-single"));
       const next = template.content.firstElementChild;
       for (const selector of expanded) {
         const details = next.querySelector(selector);
@@ -794,8 +794,8 @@
     return `<div class="setting-row"><div><h3>${escapeHtml(title)}</h3><p>${escapeHtml(copy)}</p></div><div class="setting-value" title="${escapeHtml(value)}">${escapeHtml(value)}</div></div>`;
   }
 
-  function clientCard(client) {
-    return workspace.instanceCard(client, snapshot, data, isDesktop, appProviderChoices.get(client.id));
+  function clientCard(client, single = false) {
+    return workspace.instanceCard(client, snapshot, data, isDesktop, appProviderChoices.get(client.id), single);
   }
 
   function connectionCard(connection) {
@@ -841,7 +841,7 @@
     },
     revokeApp: id => appSync.handle("app-sync-revoke", id),
   });
-  function openModal({ title, body, footer = "", wide = false, compact = false, drawer = false, onOpen, onClose }) {
+  function openModal({ title, subtitle = "", body, footer = "", wide = false, compact = false, drawer = false, onOpen, onClose }) {
     if (deploymentCleanup?.busy) return;
     if (!dialogs.prepare()) return;
     closeDeployment();
@@ -849,8 +849,8 @@
     modalCleanup = onClose ?? null;
     modalRoot.innerHTML = `
       <div class="modal-backdrop ${drawer ? "drawer-backdrop" : ""}" role="presentation">
-        <section class="modal ${wide ? "wide" : ""} ${compact ? "compact" : ""} ${drawer ? "drawer" : ""}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
-          <header class="modal-header"><h2>${escapeHtml(title)}</h2><button class="icon-button" data-modal-close aria-label="${tr("关闭")}">×</button></header>
+        <section class="modal ${wide ? "wide" : ""} ${compact ? "compact" : ""} ${drawer ? "drawer" : ""}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}"${subtitle ? ' aria-describedby="modal-context"' : ""}>
+          <header class="modal-header"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p id="modal-context">${escapeHtml(subtitle)}</p>` : ""}</div><button class="icon-button" data-modal-close aria-label="${tr("关闭")}">×</button></header>
           <div class="modal-body">${body}</div>
           ${footer ? `<footer class="modal-footer">${footer}</footer>` : ""}
         </section>
@@ -879,39 +879,44 @@
       : "";
     const advanced = connection && (connection.providerKind !== "openai" || connection.protocol !== "chat-completions" || headersText);
     openModal({
-      title: connection ? tr("编辑 {0}", connection.name) : tr("添加连接"),
+      title: connection ? tr("编辑供应商") : tr("添加连接"),
       drawer: true,
       body: `
         <form id="connection-form" class="form-grid" novalidate>
           <input type="hidden" name="id" value="${escapeHtml(connection?.id ?? "")}" />
           <p id="connection-error" class="inline-error full" role="alert" tabindex="-1" hidden></p>
-          <div class="form-field full">
+          <div class="form-field">
             <label for="connection-name">${tr("名称")}</label>
             <input id="connection-name" name="name" required maxlength="160" value="${escapeHtml(connection?.name ?? "")}" placeholder="${tr("例如：我的供应商")}" />
+          </div>
+          <div class="form-field protocol-summary">
+            <span class="field-label">${tr("接口协议")}</span>
+            <div class="protocol-controls"><strong data-current-protocol></strong><button type="button" class="button ghost small" data-edit-protocol>${tr("更改协议")}</button></div>
           </div>
           <div class="form-field full">
             <label for="base-url">${tr("端点地址")}</label>
             <input id="base-url" name="baseUrl" type="url" required value="${escapeHtml(connection?.baseUrl ?? "")}" placeholder="https://api.example.com/v1" />
-            <small>${tr("填写供应商提供的接口基址，例如 https://api.example.com/v1。不同供应商的协议可在高级选项中核对。")}</small>
+            <small>${tr("使用供应商提供的 API 基址。")}</small>
           </div>
           <div class="form-field full">
-            <label for="api-key">${tr("API 密钥")}</label>
-            <input id="api-key" name="apiKey" type="password" autocomplete="new-password" placeholder="${connection?.hasSecret ? tr("留空保留已存密钥，不回读原值") : tr("允许匿名的端点可留空")}" />
-            <small>${tr("保存在系统凭据库，不写入连接配置文件。")}</small>
+            <div class="credential-field-heading"><label for="api-key">${tr("API 密钥")}</label>
+            ${connection ? `<label class="checkbox-row"><input name="clearSecret" type="checkbox" /><span>${tr("移除已保存的密钥")}</span></label>` : ""}</div>
+            <input id="api-key" name="apiKey" type="password" autocomplete="new-password" placeholder="${connection?.hasSecret ? tr("留空保留已存密钥") : tr("允许匿名的端点可留空")}" />
+            <small>${tr("密钥保存在系统凭据库。")}</small>
           </div>
-          ${connection ? `<div class="form-field full"><label><input name="clearSecret" type="checkbox" style="width:auto;height:auto;margin-right:7px" />${tr("移除已保存的密钥")}</label></div>` : ""}
-          <div class="form-field full protocol-summary"><span>${tr("当前协议")}：<strong data-current-protocol></strong></span><button type="button" class="button ghost small" data-edit-protocol>${tr("更改协议")}</button></div>
-          <div class="form-field full model-discovery" id="model-discovery">
-            <div class="model-discovery-actions"><strong>${tr("获取模型目录")}</strong><button type="button" class="button ghost small" data-model-fetch>${tr("获取模型")}</button></div>
-            <small data-model-status role="status" aria-live="polite"></small>
-            <small>${tr("获取供应商的模型列表，勾选需要的模型即可加入草稿。")}</small>
-            <div data-model-results hidden>
-              <input type="search" data-model-search aria-label="${tr("筛选模型")}" placeholder="${tr("按模型名称或 ID 筛选")}" />
-              <div class="discovered-models" data-model-list></div>
-              <small data-model-selection role="status" aria-live="polite"></small>
+          <div class="form-field full editor-model-section">
+            <div class="model-discovery" id="model-discovery">
+              <div class="model-discovery-actions"><strong>${tr("模型")}</strong><small data-model-status role="status" aria-live="polite"></small><button type="button" class="button ghost small" data-model-fetch>${tr("获取模型")}</button></div>
+              <div data-model-results hidden>
+                <input type="search" data-model-search aria-label="${tr("筛选模型")}" placeholder="${tr("按模型名称或 ID 筛选")}" />
+                <div class="discovered-models" data-model-list></div>
+                <small data-model-selection role="status" aria-live="polite"></small>
+              </div>
             </div>
+            <div class="manual-model"><input name="manualModelId" data-manual-model-id aria-label="${tr("模型 ID")}" placeholder="${tr("模型 ID")}"><input name="manualModelName" data-manual-model-name aria-label="${tr("显示名称（可选）")}" placeholder="${tr("显示名称（可选）")}"><button class="icon-button bordered" type="button" data-add-manual-model aria-label="${tr("手动添加模型")}">${workspace.icon("plus")}</button></div>
+            <p class="inline-error" data-manual-model-error role="alert"></p>
+            <div class="editor-models" data-draft-model-list></div>
           </div>
-          <div class="form-field full"><span class="field-label">${tr("模型")}</span><div class="editor-models" data-draft-model-list></div><div class="manual-model"><input name="manualModelId" data-manual-model-id aria-label="${tr("模型 ID")}" placeholder="${tr("模型 ID")}"><input name="manualModelName" data-manual-model-name aria-label="${tr("显示名称（可选）")}" placeholder="${tr("显示名称（可选）")}"><button class="icon-button bordered" type="button" data-add-manual-model aria-label="${tr("手动添加模型")}">${workspace.icon("plus")}</button></div><p class="inline-error" data-manual-model-error role="alert"></p></div>
           <details class="full model-lines-editor"><summary>${tr("批量编辑模型")}</summary><div class="form-field"><label for="models">${tr("模型")}</label><textarea id="models" name="models" required placeholder="model-id | Display Name">${escapeHtml(modelsText)}</textarea><small>${tr("每行一个模型：")}<code>${tr("上游模型 ID | 显示名称")}</code>${tr("，名称可省略。")}</small></div></details>
           <div class="form-field full"><label for="preferred-model">${tr("首选模型")}</label><select id="preferred-model" name="preferredModel"></select><small>${tr("首选模型仅作推荐，发布后请在客户端选择。")}</small></div>
           <details class="connection-advanced full" ${advanced ? "open" : ""}><summary>${tr("高级选项：供应商类型、接口协议与请求头")}</summary><div class="form-grid">
@@ -1133,7 +1138,12 @@
     connection ??= providers.find(c => c.id === providerView.selectedId) ?? providers[0];
     if (!connection) { openConnectionForm(); return; }
     const initialId = connection.id;
-    openModal({ title: mode === "publish" ? tr("发布配置") : tr("复核并更新"), body: `${mode === "publish" ? `<div class="form-field publication-provider"><label for="publication-provider">${tr("供应商")}</label><select id="publication-provider" data-publication-provider>${providers.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === initialId ? "selected" : ""}>${escapeHtml(c.name)} · ${tr("{0} 个模型", c.models.filter(m => m.enabled).length)}</option>`).join("")}</select></div>` : ""}<div data-deployment-host></div>`, onOpen(root) {
+    let subtitle = "";
+    if (mode !== "publish") {
+      const reviewCount = mode === "retry" ? selectedIds.length : clients.affectedTargets(connection.id, snapshot).length;
+      subtitle = reviewCount === 1 ? tr("{0} · 1 个实例待复核", connection.name) : tr("{0} · {1} 个实例待复核", connection.name, reviewCount);
+    }
+    openModal({ title: mode === "publish" ? tr("发布配置") : tr("复核并更新"), subtitle, body: `${mode === "publish" ? `<div class="form-field publication-provider"><label for="publication-provider">${tr("供应商")}</label><select id="publication-provider" data-publication-provider>${providers.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === initialId ? "selected" : ""}>${escapeHtml(c.name)} · ${tr("{0} 个模型", c.models.filter(m => m.enabled).length)}</option>`).join("")}</select></div>` : ""}<div data-deployment-host></div>`, onOpen(root) {
       publicationDialog = true;
       const picker = root.querySelector("[data-publication-provider]"), host = root.querySelector("[data-deployment-host]");
       function mountProvider(provider, targetIds = selectedIds, publishImmediately = false) {
@@ -1142,7 +1152,10 @@
         deploymentCleanup = window.CopilotBYOKManagerInlineDeployment.mount({
           container: host, connection: provider,
           targets: targets.map(client => ({
-            ...clients.publicationTarget(client, snapshot, data), syncSource: clients.syncSource(client, snapshot, provider.id),
+            ...clients.publicationTarget(client, snapshot, data),
+            syncSource: clients.syncSource(client, snapshot, provider.id),
+            configurationState: clients.configurationState(client, snapshot, data),
+            manualApp: client.kind === "github-copilot-app" && !(data.appSync?.enabled ?? client.supportsWrite),
           })),
           selectedIds: targetIds, invoke, native: isDesktop, autoPublish: publishImmediately, mode,
           onClose: () => closeModal(), onError: () => {}, onBusyChange: setDeploymentBusy,
@@ -1370,7 +1383,6 @@
         if (isDesktop && url) void invokeNative("plugin:opener|open_url", { url, with: null }).catch(error => showToast(error?.message ?? String(error), "error"));
         break;
       }
-      case "publish-config": openDeployment(); break;
       case "publish-family": {
         const group = workspace.groups(snapshot).find(group => group.id === action.dataset.id);
         if (group) {

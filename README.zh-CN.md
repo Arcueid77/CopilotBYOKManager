@@ -23,7 +23,7 @@
   社区友链：<a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.4.0** 支持查看客户端版本、从 GitHub 备用安装 Windows x64 Copilot App，以及检查管理器新版。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.0)。
+> **v0.4.1** 在总览列出待复核实例，发布时明确提示本地修改，并让小窗口里的模型列表和添加入口更容易看到。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.1)。
 
 ![总览：四页界面示例，使用模拟数据](docs/images/overview-zh-CN.png)
 

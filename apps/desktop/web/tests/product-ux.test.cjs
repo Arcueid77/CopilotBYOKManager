@@ -43,7 +43,7 @@ test('apps show the actual provider catalog independently of the provider chosen
   const html = cardRenderer(snapshot)(client);
   assert.match(html, /Manual Alpha · 2 个模型/);
   assert.match(html, /&lt;Manual Beta&gt; · 4 个模型/);
-  assert.match(html, /本次发布/);
+  assert.match(html, /发布到此实例/);
   assert.doesNotMatch(html, /使用供应商|多供应商 · 多模型|<Manual Beta>/);
   assert.match(html, /<option value="" selected>/); // No inferred active provider.
   assert.match(manager.sourceRows(snapshot), /Manual Alpha/);
