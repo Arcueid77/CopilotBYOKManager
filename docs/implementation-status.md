@@ -1,6 +1,12 @@
 # CopilotBYOKManager implementation status
 
-Updated 2026-12-06 for the v0.4.1 workspace refinement. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+Updated 2026-12-07 for the Windows manager update flow. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+
+## 2026-12-07 · One-click manager updates
+
+About offers **Update now** for a newer verified Windows x64 setup. A standalone build can choose **Install the new version** to install the Windows edition. The manager displays download and verification progress, then launches the existing current-user NSIS setup. The installer reopens the manager after completion. The release download link remains available for portable ZIP and Mac DMG downloads.
+
+The native plan binds the release and install target, expires, and is consumed once. The manager checks the public GitHub asset's exact size and SHA-256, installer product and version, and the installation record before handoff. `npm run check` passed on Rust 1.88.0 with 386 Rust, 115 Web and 29 release tests. The isolated browser suite passed 36 cases, including progress, a stale progress event, failed verification and the mocked installer handoff. Full installation and relaunch on a clean Windows profile remain part of native acceptance.
 
 ## 2026-12-03 · Installation and updates for 0.4
 

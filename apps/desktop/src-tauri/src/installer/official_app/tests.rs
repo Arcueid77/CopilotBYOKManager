@@ -1,5 +1,6 @@
 use super::*;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn release() -> serde_json::Value {
     serde_json::json!({

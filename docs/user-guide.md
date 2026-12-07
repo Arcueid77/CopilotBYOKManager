@@ -104,7 +104,7 @@ Open **Apps (应用)** to view detected apps, profiles and known versions. Expan
 
 The installation window shows each component separately, including its stage, approximate downloaded amount, percentage when available, and elapsed time. Unknown download sizes use an indeterminate bar. **Cancel installation** stops the remaining work and keeps completed components visible. A newly installed Copilot CLI is detected without restarting the manager; **Detect again** also checks the current Windows search paths.
 
-To update CopilotBYOKManager, choose **About → Check for updates → View release downloads**. On Windows, quit the running manager and run the new setup, or extract the new standalone ZIP and run its executable. On macOS, replace the manager in Applications with the copy from the new DMG. The manager uses the same per-user settings and credential store after upgrade.
+Choose **About → Check for updates**. On Windows x64, **Update now** downloads and verifies the official setup before installing and reopening the manager. From a standalone build, **Install the new version** can install the Windows edition for the current user. To keep using the standalone ZIP, choose **View release downloads**. On macOS, replace the manager in Applications with the copy from the new DMG. The updated manager uses the same per-user settings and credential store.
 
 - Expand **Sign-in and account checks (optional) / 登录与账号检查（可选）** and follow the official sign-in steps in each client. The manager never copies one client's sign-in credentials to another.
 

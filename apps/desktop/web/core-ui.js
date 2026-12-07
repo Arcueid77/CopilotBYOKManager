@@ -52,16 +52,35 @@
     if (!native) return "";
     const status = update?.status;
     const available = managerReleaseUrl(update);
-    const message = status === "checking" ? tr("检查中…") : available ? tr("发现新版 v{0}", escape(update.availableVersion))
+    const ready = available && status === "done" && update.offer;
+    const message = status === "checking" ? tr("检查中…") : status === "installFailed" ? updateError(update.error)
+      : status === "starting" ? tr("安装程序已启动，完成后将重新打开。")
+      : available ? tr("发现新版 v{0}", escape(update.availableVersion))
       : status === "done" ? tr("没有可用更新") : status === "failed" ? tr("无法检查新版，请稍后重试。") : "";
-    return `<div class="manager-update-actions"><button class="button ghost small" data-action="check-manager-update" ${status === "checking" ? "disabled" : ""}>${tr("检查新版")}</button>${available ? `<button class="button small" data-action="open-manager-release">${tr("查看发布包")}</button>` : ""}</div><span class="manager-meta manager-update-status" role="status">${message}</span>`;
+    const checkDisabled = ["checking", "updating", "starting"].includes(status);
+    return `<div class="manager-update-actions"><button class="button ghost small" data-action="check-manager-update" ${checkDisabled ? "disabled" : ""}>${tr("检查新版")}</button>
+      ${available ? `<button class="button small" data-action="open-manager-release">${tr("查看发布包")}</button>` : ""}
+      ${ready ? `<button class="button primary small" data-action="apply-manager-update">${update.offer.install ? tr("安装新版") : tr("一键更新")}</button>` : ""}</div>
+      <span class="manager-meta manager-update-status" role="status">${message}</span>
+      ${ready?.install ? `<p class="manager-meta manager-update-status">${tr("将安装 Windows 版并自动重新打开。")}</p>` : ""}`;
+  }
+
+  function updateError(error) {
+    switch (error) {
+      case "busy": return tr("有操作正在进行，完成后请重新检查新版。");
+      case "changed": return tr("版本或安装状态已变化，请重新检查新版。");
+      case "downloadFailed": return tr("新版下载失败，请重试或查看发布包。");
+      case "verificationFailed": return tr("安装包校验失败，请重新检查新版。");
+      case "launchFailed": return tr("无法启动安装程序，请查看发布包。");
+      default: return tr("无法更新，请重新检查新版。");
+    }
   }
 
   function about(snapshot, data, native, urls, theme = "system") {
     const behavior = windowBehaviorDescription(data, native);
     const closeAction = data.windowBehavior?.closeAction === "exit" ? "exit" : "tray";
     const closeControl = native ? '<label class="appearance-picker"><span>' + tr("关闭窗口时") + '</span><select data-close-action aria-label="' + tr("关闭窗口时") + '" ' + (data.windowBehavior?.preferencesAvailable === true && data.windowBehavior?.trayAvailable === true ? '' : 'disabled') + '><option value="tray" ' + (closeAction === "tray" ? 'selected' : '') + '>' + tr("收起到系统托盘") + '</option><option value="exit" ' + (closeAction === "exit" ? 'selected' : '') + '>' + tr("退出程序") + '</option></select></label>' : '';
-    return '<div class="core-about-grid"><section class="manager-section core-about core-about-intro"><img src="assets/app-icon.png" alt="" width="54" height="54" /><div><h2>CopilotBYOKManager</h2><p class="manager-meta">' + tr("一次配置供应商，用于多个 Copilot 应用。") + '</p></div><div class="core-release"><span class="version">' + tr("核心配置版 · 预发布 · 0.4.1") + '</span><div data-manager-update>' + managerUpdate(data.managerUpdate, native) + '</div></div></section>' +
+    return '<div class="core-about-grid"><section class="manager-section core-about core-about-intro"><img src="assets/app-icon.png" alt="" width="54" height="54" /><div><h2>CopilotBYOKManager</h2><p class="manager-meta">' + tr("一次配置供应商，用于多个 Copilot 应用。") + '</p></div><div class="core-release"><span class="version">' + tr("核心配置版 · 预发布 · 0.4.2") + '</span><div data-manager-update>' + managerUpdate(data.managerUpdate, native) + '</div></div></section>' +
       '<section class="manager-section core-about"><h2>' + tr("偏好") + '</h2><div class="preference-row"><span>' + tr("外观") + '</span><div class="segmented" role="group" aria-label="' + tr("外观") + '">' + [["system", tr("跟随系统")], ["light", tr("浅色")], ["dark", tr("深色")]].map(([value, label]) => '<button data-action="set-theme" data-theme-value data-value="' + value + '" aria-pressed="' + (theme === value) + '" class="' + (theme === value ? 'active' : '') + '">' + label + '</button>').join('') + '</div></div><div class="preference-row"><label for="workspace-language">' + tr("界面语言") + '</label><select id="workspace-language" class="select-control" data-interface-language><option value="en" lang="en" ' + (i18n.locale() === 'en' ? 'selected' : '') + '>English</option><option value="zh-CN" lang="zh-CN" ' + (i18n.locale() === 'zh-CN' ? 'selected' : '') + '>' + tr("简体中文") + '</option></select></div><div class="core-window-settings">' + closeControl + '</div><p class="manager-meta" data-window-explanation>' + behavior + '</p></section>' +
       '<section class="manager-section core-about"><h2>' + tr("帮助与反馈") + '</h2><nav class="manager-help-links" aria-label="' + tr("帮助与反馈") + '">' + [["manual", tr("英文使用手册")], ["manual-zh", tr("中文使用手册")], ["issues", tr("反馈问题")]].map(([key, label]) => '<a data-help-link="' + key + '" href="' + escape(urls[key]) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>').join('') + '</nav><button class="button ghost small" data-action="view-planned-features">' + tr("未推出功能记录") + '</button><p class="manager-boundary">' + tr("反馈前请删除密钥、账号认证与对话内容。") + '</p></section>' +
       '<details class="manager-section core-about core-about-storage"><summary>' + tr("本地存储与安全") + '</summary><p class="manager-meta">' + tr("配置保存在本地，登录凭据留在各官方客户端。") + '</p><p class="manager-meta">' + tr("状态文件") + ': ' + escape(snapshot.statePath) + '</p><p class="manager-meta">' + tr("状态版本") + ': v' + escape(snapshot.version) + '</p><p class="manager-meta">' + tr("状态恢复") + ': ' + (snapshot.stateRecovery ? tr("只读恢复") : tr("正常")) + '</p></details></div>';

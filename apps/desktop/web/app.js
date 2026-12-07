@@ -100,21 +100,69 @@
     select.disabled = windowSettingsBusy || data.windowBehavior?.preferencesAvailable !== true || data.windowBehavior?.trayAvailable !== true;
     content.querySelector("[data-window-explanation]").textContent = window.CopilotBYOKManagerCore.windowBehaviorDescription(data, isDesktop);
   }
+  function updateManagerPanel() {
+    const panel = content.querySelector("[data-manager-update]");
+    if (panel) panel.innerHTML = window.CopilotBYOKManagerCore.managerUpdate(data.managerUpdate, isDesktop);
+  }
   async function checkManagerUpdate() {
-    if (!isDesktop || data.managerUpdate?.status === "checking") return;
-    const updatePanel = () => {
-      const panel = content.querySelector("[data-manager-update]");
-      if (panel) panel.innerHTML = window.CopilotBYOKManagerCore.managerUpdate(data.managerUpdate, true);
-    };
+    if (!isDesktop || ["checking", "updating", "starting"].includes(data.managerUpdate?.status)) return;
     data.managerUpdate = { status: "checking" };
-    updatePanel();
+    updateManagerPanel();
     try {
       const result = await invokeNative("check_manager_update");
-      data.managerUpdate = { status: "done", availableVersion: result.availableVersion };
+      data.managerUpdate = { status: "done", availableVersion: result.availableVersion, offer: result.offer };
     } catch {
       data.managerUpdate = { status: "failed" };
     }
-    updatePanel();
+    updateManagerPanel();
+  }
+  function applyManagerUpdate() {
+    const update = data.managerUpdate;
+    if (!isDesktop || dialogs.active || update?.status !== "done" || !update.offer ||
+        !window.CopilotBYOKManagerCore.managerReleaseUrl(update)) return;
+    openModal({
+      title: update.offer.install ? tr("安装新版") : tr("一键更新"), subtitle: `CopilotBYOKManager v${update.availableVersion}`, compact: true,
+      body: `<p data-manager-update-progress role="status">${tr("正在准备下载新版…")}</p>
+        <progress class="manager-update-progress" max="100" aria-label="${tr("新版下载进度")}" hidden></progress>`,
+      footer: `<button class="button ghost" data-modal-close>${tr("关闭")}</button>`,
+      async onOpen(root) {
+        data.managerUpdate = { ...update, offer: null, status: "updating" };
+        updateManagerPanel();
+        dialogs.setBusy(true);
+        const status = root.querySelector("[data-manager-update-progress]");
+        const bar = root.querySelector("progress");
+        let unlisten;
+        try {
+          if (window.__TAURI__.event?.listen) {
+            unlisten = await window.__TAURI__.event.listen("copilot-byok-manager:manager-update-progress", ({ payload }) => {
+              if (!root.isConnected || payload?.planId !== update.offer.planId) return;
+              if (payload?.phase === "downloading" && Number.isSafeInteger(payload.bytes) && Number.isSafeInteger(payload.total)
+                  && payload.total > 0 && payload.bytes >= 0 && payload.bytes <= payload.total) {
+                bar.value = Math.floor(payload.bytes / payload.total * 100);
+                bar.hidden = false;
+                status.textContent = tr("正在下载新版（{0}%）", bar.value);
+              } else if (payload?.phase === "verifying" || payload?.phase === "installing") {
+                bar.hidden = true;
+                status.textContent = payload.phase === "verifying" ? tr("正在校验安装包…") : tr("正在启动安装程序…");
+              }
+            });
+          }
+          await invokeNative("apply_manager_update", { planId: update.offer.planId });
+          data.managerUpdate.status = "starting";
+          status.textContent = tr("安装程序已启动，完成后将重新打开。");
+          bar.hidden = true;
+        } catch (error) {
+          data.managerUpdate = { ...data.managerUpdate, status: "installFailed", error };
+        } finally {
+          unlisten?.();
+          updateManagerPanel();
+          if (root.isConnected) {
+            dialogs.setBusy(false);
+            if (data.managerUpdate.status === "installFailed") closeModal();
+          }
+        }
+      },
+    });
   }
   let installationExpanded = false, accountsExpanded = false;
   let environmentLoading = false, accountsLoading = false;
@@ -1377,6 +1425,9 @@
     switch (action.dataset.action) {
       case "check-manager-update":
         void checkManagerUpdate();
+        break;
+      case "apply-manager-update":
+        applyManagerUpdate();
         break;
       case "open-manager-release": {
         const url = window.CopilotBYOKManagerCore.managerReleaseUrl(data.managerUpdate);

@@ -101,6 +101,11 @@ pub fn run() {
             );
             app.manage(managed.clone());
             app.manage(window_shell::WindowShellState::open());
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            {
+                app.manage(manager_update::UpdatePlans::default());
+                manager_update::cleanup_setup();
+            }
             #[cfg(feature = "local-e2e")]
             tauri::WebviewWindowBuilder::new(
                 app,
@@ -159,6 +164,7 @@ pub fn run() {
             commands::preview_install,
             commands::preview_official_app_install,
             manager_update::check_manager_update,
+            manager_update::apply_manager_update,
             commands::apply_install_plan,
             commands::get_install_runs,
             commands::cancel_install_run,

@@ -3,6 +3,9 @@ use crate::error::{AppError, AppResult};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::time::Duration;
 
+#[cfg(any(all(windows, target_arch = "x86_64"), test))]
+pub(crate) mod asset;
+
 #[derive(Deserialize)]
 pub(crate) struct Release {
     pub tag_name: String,
@@ -23,7 +26,7 @@ pub(crate) struct Asset {
     pub digest: Option<String>,
 }
 
-pub(crate) fn read<T: DeserializeOwned>(url: &'static str, max_bytes: u64) -> AppResult<T> {
+pub(crate) fn read<T: DeserializeOwned>(url: &str, max_bytes: u64) -> AppResult<T> {
     let agent: ureq::Agent = crate::platform::http_config()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(12)))

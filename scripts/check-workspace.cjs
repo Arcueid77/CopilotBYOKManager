@@ -25,6 +25,7 @@ function fixture(){
     clientConfigurations:[{targetId:'vscode:stable:default',state:'available',sources:[{connectionId:'north',name:'Northstar',modelCount:2}]},{targetId:'vscode:insiders:default',state:'available',sources:[]},{targetId:'cli',state:'available',sources:[{connectionId:'north',name:'Northstar',modelCount:2},{connectionId:'team',name:'团队网关 · Development & Research',modelCount:2}]},{targetId:'idea',state:'available',sources:[]},{targetId:'pycharm',state:'available',sources:[]}],deployments:[],credentialStatuses:{},usageDb:{state:'available',schemaVersion:3}};
   const sync={reviewSupported:true,enabled:false,phase:'disabled',selectedConnectionIds:[],ownedConnectionIds:[],results:[]};
   const plans=new Map();let counter=0;
+  const listeners=new Map();
   window.__fixture={state,sync,calls:[],saved:null,failApply:false};
   function importRows(targetIds) {
     return (window.__fixture.importCandidates||[]).map(row=>{
@@ -39,6 +40,19 @@ function fixture(){
     window.__fixture.calls.push(command);
     if(command==='set_tray_locale')return;
     if(command==='get_dashboard')return structuredClone(state);
+    if(command==='check_manager_update')return structuredClone(window.__fixture.managerUpdate);
+    if(command==='apply_manager_update'){
+      const fixture=window.__fixture;
+      assertFixture(Object.keys(args).length===1&&args.planId===fixture.managerUpdate.offer?.planId);
+      fixture.managerUpdate.offer=null;
+      fixture.managerUpdateRequest=structuredClone(args);
+      const progress=listeners.get('copilot-byok-manager:manager-update-progress');
+      progress?.({payload:{planId:args.planId,phase:'downloading',bytes:512,total:1024}});
+      progress?.({payload:{planId:'old-update',phase:'downloading',bytes:960,total:1024}});
+      const failure=await new Promise(resolve=>{fixture.finishManagerUpdate=resolve;});
+      if(failure)throw failure;
+      return;
+    }
     if(command==='discard_existing_provider_change'){
       plans.delete(args.planId);
       window.__fixture.discardedProviderPlan=args.planId;
@@ -180,7 +194,10 @@ function fixture(){
     }
     if(command==='disable_app_sync'){sync.enabled=false;sync.phase='disabled';Object.assign(state.clients.find(c=>c.kind==='github-copilot-app'),{supportsWrite:false,status:'read-only'});return structuredClone(sync);}
     throw Error('Unallowlisted synthetic call: '+command);
-  }},event:{listen:async()=>()=>{}}};
+  }},event:{listen:async(name,listener)=>{
+    listeners.set(name,listener);
+    return ()=>listeners.delete(name);
+  }}};
   function assertFixture(value){if(!value)throw Error('Invalid synthetic consent');}
 }
 async function main(){
@@ -688,6 +705,50 @@ async function main(){
     results.push('Recovery remains accessible while publication is disabled');
     await checkProviderUpdates(browser, origin, errors);
     results.push('Provider changes: default pending selection, overwrite confirmation, skipped result and single-target retry');
+    await page.evaluate(()=>{window.__fixture.state.deploymentRecovery=null;});
+    await page.locator('#refresh-button').click();
+    await visit('about');
+    await page.locator('.core-recovery').waitFor({state:'detached'});
+    await page.evaluate(()=>{
+      window.__fixture.managerUpdate={currentVersion:'0.4.1',availableVersion:'0.5.0',offer:{planId:'reviewed-update',install:false}};
+    });
+    const updatePanel=page.locator('[data-manager-update]');
+    const checkUpdate=updatePanel.locator('[data-action="check-manager-update"]');
+    const runUpdate=updatePanel.locator('[data-action="apply-manager-update"]');
+    await checkUpdate.click();
+    await runUpdate.waitFor();
+    assert.equal(await runUpdate.innerText(),'一键更新');
+    assert.equal(await page.evaluate(()=>window.__fixture.managerUpdateRequest),undefined);
+    const updateViewport=page.viewportSize();
+    await page.setViewportSize({width:960,height:640});
+    await page.locator('[data-interface-language]').selectOption('en');
+    assert.equal(await runUpdate.innerText(),'Update now');
+    await geometry();
+    await page.locator('[data-interface-language]').selectOption('zh-CN');
+    await page.setViewportSize(updateViewport);
+    await capture('manager-update-available');
+    await runUpdate.click();
+    await page.getByRole('dialog').getByText('正在下载新版（50%）',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.__fixture.managerUpdateRequest),{planId:'reviewed-update'});
+    assert.equal(await page.locator('progress.manager-update-progress').getAttribute('value'),'50');
+    await capture('manager-update-download');
+    await page.evaluate(()=>window.__fixture.finishManagerUpdate('verificationFailed'));
+    await updatePanel.getByText('安装包校验失败，请重新检查新版。',{exact:true}).waitFor();
+    assert.equal(await runUpdate.count(),0);
+    assert.equal(await checkUpdate.isEnabled(),true);
+    assert.equal(await updatePanel.locator('[data-action="open-manager-release"]').count(),1);
+
+    await page.evaluate(()=>{window.__fixture.managerUpdate.offer={planId:'fresh-install',install:true};});
+    await checkUpdate.click();
+    await runUpdate.waitFor();
+    assert.equal(await runUpdate.innerText(),'安装新版');
+    await updatePanel.getByText('将安装 Windows 版并自动重新打开。',{exact:true}).waitFor();
+    await runUpdate.click();
+    await page.getByRole('dialog').getByText('正在下载新版（50%）',{exact:true}).waitFor();
+    await page.evaluate(()=>window.__fixture.finishManagerUpdate());
+    await page.getByRole('dialog').getByText('安装程序已启动，完成后将重新打开。',{exact:true}).waitFor();
+    assert.equal(await runUpdate.count(),0);
+    results.push('Manager update: explicit one-click install, exact plan ID, progress, verification failure and installer handoff');
     assert.deepEqual(errors,[]);
     fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({passed:true,results,errors},null,2));
     console.log(JSON.stringify({output,passed:true,cases:results}));

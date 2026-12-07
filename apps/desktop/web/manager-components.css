@@ -68,6 +68,7 @@ html[data-theme="dark"] {
 .core-release .version { margin: 0; }
 .manager-update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .manager-update-status:not(:empty) { display: block; margin-top: 6px; text-align: end; }
+.manager-update-progress:not([hidden]) { display: block; width: 100%; margin-top: 12px; accent-color: var(--accent); }
 .core-about .appearance-picker { min-width: 0; margin: 0; }
 .core-about .appearance-picker select { width: 100%; }
 .core-window-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0 16px; }

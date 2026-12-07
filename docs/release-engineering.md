@@ -1,6 +1,6 @@
 # Release engineering for the v0.4 core configuration edition
 
-The v0.4.1 candidate brings instance review to Overview, clarifies publish target states and compacts the provider editor.
+The v0.4.2 candidate adds one-click updates for the installed Windows x64 manager.
 
 The maintainer's **2026-10-17 decision permits publication without publisher signing or completed manual acceptance**, and requests feature/download notes without signing or acceptance notices. Automated checks, exact source/package provenance and native safety contracts remain required. The scope is Overview / Providers / Apps / About; hidden Usage, Billing and Resources stay retained and unmounted. See [release criteria (中文)](release-criteria.md) and [specification §21](mvp-implementation-spec.md#21-final-acceptance).
 
@@ -24,9 +24,11 @@ Configure one provider. Publish it safely across your Copilot clients.
 
 Mac dry-run uses `CopilotBYOKManager-vX.Y.Z-macos-universal-testing-adhoc.dmg` and cannot be promoted. A fresh Draft build uses the regular release filename and may use ad-hoc signing. Actual signature/notarization results remain in machine-readable metadata. A platform-only dry-run is valid; Draft/public releases require both platforms.
 
-Stable identities are unchanged: product `CopilotBYOKManager`, executable/package `copilot-byok-manager`, Bundle ID `io.github.avalonero.copilotbyokmanager`, configuration root `CopilotBYOKManager`, credential service `io.github.avalonero.copilotbyokmanager.connections`. No data migration, credential adoption, updater, Linux distribution, Windows ARM64/MSI or store publishing is introduced.
+The product is `CopilotBYOKManager`, the executable and package are `copilot-byok-manager`, the Bundle ID is `io.github.avalonero.copilotbyokmanager`, and the configuration root is `CopilotBYOKManager`. The credential service is `io.github.avalonero.copilotbyokmanager.connections`.
 
 Windows uses the official current-user NSIS template, start menu and uninstall registration, with no custom uninstall hook. Uninstall must not remove client configuration; verify this on a clean user. The WebView2 strategy downloads Microsoft's bootstrapper when required: missing network, denied permission or bootstrapper failure must be tested, not disguised as offline support. NSIS's bootstrap executable may be x86; the packaged application must be PE x64 with the **Windows GUI subsystem (2)**, not Console (3). The release entry point selects that subsystem while debug builds retain console diagnostics. Both ordinary Windows CI and packaging inspect the compiled payload's PE headers and reject console/malformed outputs before distribution. See the [Rust subsystem contract](https://doc.rust-lang.org/reference/runtime.html#the-windows_subsystem-attribute).
+
+**About → Update now** consumes the existing Windows x64 setup. It holds a native one-shot plan for the public release's asset ID, filename, size and SHA-256, then checks the installer version and current-user installation again before launch. The locked Tauri NSIS installer handles quiet setup and relaunch. An existing installation uses its update mode. A standalone build can choose to install the Windows edition. [Pinned Tauri NSIS template](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.11.4/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi) · [GitHub release asset API](https://docs.github.com/en/rest/releases/assets)
 
 Mac uses the standard Tauri `.app`/DMG layout and generated Info.plist. Minimum macOS is **15.0**, aligned with the selected official `macos-15` runner. Lowering it requires separate dependency and real-machine evidence. The replacement app icon is generated from the checked-in high-resolution transparent source with the locked official Tauri CLI, including a 1024px ICNS representation. See [icon provenance and generation prompt](../apps/desktop/src-tauri/icons/README.md).
 
@@ -115,14 +117,14 @@ gh workflow run release.yml --ref main -f ref=main -f platform=all -f mode=dry-r
 gh workflow run release.yml --ref main -f ref=<FULL_REVIEWED_SHA> -f platform=macos -f mode=dry-run
 
 # Only after version alignment and approval to create/push the actual tag:
-git tag -a v0.4.1 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.4.1"
-git push origin v0.4.1
+git tag -a v0.4.2 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.4.2"
+git push origin v0.4.2
 
 # A tag push defaults to Draft. Explicitly rerun/update a Draft if needed:
-gh workflow run release.yml --ref main -f ref=v0.4.1 -f platform=all -f mode=draft
+gh workflow run release.yml --ref main -f ref=v0.4.2 -f platform=all -f mode=draft
 
 # After verifying the Draft files, with maintainer publication authorization:
-gh workflow run release.yml --ref main -f ref=v0.4.1 -f platform=all -f mode=publish
+gh workflow run release.yml --ref main -f ref=v0.4.2 -f platform=all -f mode=publish
 ```
 
 Download and inspect Draft assets, SHA256SUMS and metadata before promotion. Update the [release notes template](release-notes-template.md) **before tagging**. Internal evidence stays truthful; release notes need no signing or acceptance notices. The workflow does not change repository settings or create Apple credentials. Stable/Latest promotion remains a separate maintainer decision.

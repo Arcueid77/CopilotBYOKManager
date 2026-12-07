@@ -6,7 +6,7 @@ Updated 2026-11-21. The core edition has four pages: Overview, Providers, Apps a
 
 - Provider endpoint, OS-held key and model management; catalog discovery, preferred model, enablement and explicit deletion choices.
 - App detection, reviewed installation and official account steps; supported provider preview/publication and manual App guidance.
-- Detected app versions, a reviewed Windows x64 Copilot App download option and an on-demand manager release check.
+- Detected app versions, a reviewed Windows x64 Copilot App download option, and on-demand manager updates through the official Windows x64 setup. macOS uses the release download link.
 - Copilot App provider-specific manual guides and independently saved confirmation records, including changed-configuration follow-up. See [the operation flow](copilot-app-support.md).
 - Persistent per-target publication results, publication/revocation history and safe recovery, within the four pages.
 - English and Simplified Chinese; Light, Dark and System appearance, with a bounded saved preference.

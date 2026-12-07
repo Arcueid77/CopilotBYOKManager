@@ -23,7 +23,7 @@
   社区友链：<a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.4.1** 在总览列出待复核实例，发布时明确提示本地修改，并让小窗口里的模型列表和添加入口更容易看到。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.1)。
+> **v0.4.2** 为 Windows x64 安装版加入一键更新。先安装此版本，之后可通过 **关于 → 检查新版 → 一键更新** 升级。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.2)。
 
 ![总览：四页界面示例，使用模拟数据](docs/images/overview-zh-CN.png)
 

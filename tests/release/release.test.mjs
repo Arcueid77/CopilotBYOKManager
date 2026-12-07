@@ -139,7 +139,7 @@ test('default Mac packaging needs no secrets; Developer ID builds are explicitly
   assert.match(assembly, /needs\.build-macos-adhoc\.result == 'success' \|\| needs\.build-macos-adhoc\.result == 'skipped'/);
 });
 
-test('bundle uses standard NSIS/DMG, stable identity, current-user installation and no updater', () => {
+test('bundle uses standard NSIS/DMG, stable identity and current-user installation', () => {
   const config = JSON.parse(readFileSync(path.join(ROOT, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8'));
   const mac = JSON.parse(readFileSync(path.join(ROOT, 'apps/desktop/src-tauri/tauri.macos.conf.json'), 'utf8'));
   const schema = JSON.parse(readFileSync(path.join(ROOT, 'node_modules/@tauri-apps/cli/config.schema.json'), 'utf8'));

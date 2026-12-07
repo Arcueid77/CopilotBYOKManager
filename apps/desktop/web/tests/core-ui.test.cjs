@@ -63,6 +63,17 @@ test('the About update links use only the project releases and validated version
     i18n.setLocale(locale, { persist: false });
     const available = { status: 'done', availableVersion: '0.5.0' };
     assert.match(core.managerUpdate(available, true), /data-action="open-manager-release"/);
+    assert.doesNotMatch(core.managerUpdate(available, true), /data-action="apply-manager-update"/);
+    const offer = { planId: 'fixture-plan' };
+    const upgrade = core.managerUpdate({ ...available, offer: { ...offer, install: false } }, true);
+    assert.match(upgrade, /button primary small" data-action="apply-manager-update"/);
+    assert.match(upgrade, locale === 'en' ? /Update now/ : /一键更新/);
+    const fresh = core.managerUpdate({ ...available, offer: { ...offer, install: true } }, true);
+    assert.match(fresh, locale === 'en' ? /installs the Windows edition/ : /将安装 Windows 版/);
+    assert.doesNotMatch(fresh, /fixture-plan/);
+    const failed = core.managerUpdate({ ...available, status: 'installFailed', error: 'verificationFailed', offer }, true);
+    assert.match(failed, locale === 'en' ? /Installer verification failed/ : /安装包校验失败/);
+    assert.doesNotMatch(failed, /data-action="apply-manager-update"/);
     assert.equal(core.managerReleaseUrl(available), 'https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.5.0');
     assert.equal(core.managerUpdate(available, false), '');
     assert.match(core.managerUpdate({ status: 'checking' }, true), /check-manager-update" disabled/);

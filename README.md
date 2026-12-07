@@ -23,7 +23,7 @@
   Community: <a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.4.1** shows which app instances need review, makes local edits explicit before publishing, and brings model editing into view on smaller screens. [Download for Windows or macOS](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.1).
+> **v0.4.2** adds one-click updates for the installed Windows x64 edition. Install this release once, then use **About → Check for updates → Update now** for future releases. [Download for Windows or macOS](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.2).
 
 ![Overview — interface example with simulated data](docs/images/overview-en.png)
 
