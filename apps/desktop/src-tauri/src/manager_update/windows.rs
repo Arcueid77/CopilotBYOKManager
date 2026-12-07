@@ -116,10 +116,10 @@ pub(super) fn offer(release: &Release, pending: &mut Option<Plan>) -> Option<Upd
     Some(offer)
 }
 
-fn take_plan(pending: &mut Option<Plan>, plan_id: &str) -> Result<Plan, UpdateError> {
+fn take_plan(pending: &mut Option<Plan>, plan_id: &str, now: Instant) -> Result<Plan, UpdateError> {
     pending
         .take_if(|plan| plan.id == plan_id)
-        .filter(|plan| plan.issued.elapsed() < PLAN_TTL)
+        .filter(|plan| now.saturating_duration_since(plan.issued) < PLAN_TTL)
         .ok_or(UpdateError::Changed)
 }
 
@@ -146,7 +146,7 @@ pub(super) fn apply(app: &AppHandle, plan_id: &str) -> Result<(), UpdateError> {
     }
     let updates = app.state::<UpdatePlans>();
     let mut pending = updates.lock()?;
-    let plan = take_plan(&mut pending, plan_id)?;
+    let plan = take_plan(&mut pending, plan_id, Instant::now())?;
     let app_state = app.state::<ManagedState>();
     // An update exits the manager. Keep configuration writes and installers
     // out of that handoff, including the background App sync worker.
@@ -262,9 +262,10 @@ mod tests {
 
     #[test]
     fn a_plan_retains_its_asset_and_expires_after_one_attempt() {
+        let issued = Instant::now();
         let mut pending = Some(Plan {
             id: "fixture-plan".into(),
-            issued: Instant::now(),
+            issued,
             package: WindowsPackage {
                 version: [0, 5, 0],
                 asset_id: 17,
@@ -275,19 +276,18 @@ mod tests {
             target: InstallTarget::New,
         });
         assert!(matches!(
-            take_plan(&mut pending, "wrong"),
+            take_plan(&mut pending, "wrong", issued),
             Err(UpdateError::Changed)
         ));
-        let mut consumed = take_plan(&mut pending, "fixture-plan").unwrap();
+        let consumed = take_plan(&mut pending, "fixture-plan", issued).unwrap();
         assert_eq!(consumed.package.asset_id, 17);
         assert!(matches!(
-            take_plan(&mut pending, "fixture-plan"),
+            take_plan(&mut pending, "fixture-plan", issued),
             Err(UpdateError::Changed)
         ));
-        consumed.issued -= PLAN_TTL;
         pending = Some(consumed);
         assert!(matches!(
-            take_plan(&mut pending, "fixture-plan"),
+            take_plan(&mut pending, "fixture-plan", issued + PLAN_TTL),
             Err(UpdateError::Changed)
         ));
         assert!(pending.is_none());
