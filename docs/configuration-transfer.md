@@ -1,6 +1,6 @@
 # Encrypted configuration transfer
 
-On the current desktop source build, open **About → Configuration transfer**. Export selected providers into a `.cbmb` file. The export dialog offers API keys individually and can include presets whose providers and selected models are present. On the destination computer, enter the passphrase, choose the file and review each provider before confirming.
+Open **About → Configuration transfer** and export selected providers into a `.cbmb` file. The export dialog offers API keys individually and can include presets whose providers and selected models are present. On the destination computer, enter the passphrase, choose the file and review each provider before confirming.
 
 Matching uses the normalized provider name. The review defaults to keeping local entries. A single match can be replaced explicitly. A local key can stay in use when the incoming endpoint, protocol, provider type and headers match its destination. A different destination requires the bundled key if the local provider has a key. Presets are imported when all their providers are selected and their names are available. Rebind the presets to the destination computer's app instances from **Providers → Deployment presets**.
 

@@ -265,7 +265,7 @@ Select the active model in each client's model picker.
 
 ### Save a deployment preset and move configuration
 
-In the current development build, **Providers → Deployment presets** saves a set of providers, optional enabled model subsets, and app instances. Select **Apply preset**, check changes by provider and instance, and confirm. Resolve any blocked target before applying the preset.
+Open **Providers → Deployment presets** to save providers, optional enabled model subsets and app instances together. Select **Apply preset**, check changes by provider and instance, and confirm. Resolve any blocked target before applying the preset.
 
 For another computer, use **About → Configuration transfer → Export bundle**. Choose providers, select individual keys if needed, and enter a passphrase. On the destination computer, use **Import bundle**. Review additions and name conflicts, confirm your selections, and select local app instances in imported presets before publishing. [Bundle contents and key handling](configuration-transfer.md)
 

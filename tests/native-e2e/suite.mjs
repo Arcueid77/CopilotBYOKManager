@@ -26,8 +26,16 @@ export async function nativeSuite(options, record) {
     await d.browser.$('#content[data-route="overview"]').waitForExist();
     // Text assertions below use Chinese, independently of the Windows language.
     // This preference belongs only to the suite's private WebView directory.
-    await d.browser.$('#interface-language').selectByAttribute('value', 'zh-CN');
+    await d.click('#primary-nav [data-route="about"]');
+    await d.browser.$('[data-interface-language]').selectByAttribute('value', 'zh-CN');
     assert.equal(await d.browser.$('html').getAttribute('lang'), 'zh-CN');
+    await d.click('#primary-nav [data-route="overview"]');
+  };
+  const fillEditor = async fields => {
+    for (const [selector, value] of fields) {
+      if (selector === '#models') await d.click('.model-lines-editor > summary');
+      await d.browser.$(selector).setValue(value);
+    }
   };
   const extended = new Set(['B09','B10','B11','B12','B13','B14','B15','B16','B17','B18','B23','B24','B25','B30']);
   const step = async (name, fn) => {
@@ -89,7 +97,7 @@ export async function nativeSuite(options, record) {
     await step('B03 Connection UI to Rust validation and credential isolation', async () => {
       await d.click('#primary-nav [data-route="connections"]');
       await d.click('#add-connection-button');
-      for (const [selector, value] of [['#connection-name', 'Local validation'], ['#base-url', 'https://example.invalid/v1'], ['#api-key', 'sk-isolated-SENTINEL-123456789'], ['#models', 'gpt-5 | GPT-5']]) await d.browser.$(selector).setValue(value);
+      await fillEditor([['#connection-name', 'Local validation'], ['#base-url', 'https://example.invalid/v1'], ['#api-key', 'sk-isolated-SENTINEL-123456789'], ['#models', 'gpt-5 | GPT-5']]);
       await d.click('#save-connection');
       await until(async () => (await d.ipc('get_dashboard')).connections.length === 1, 'Connection did not persist');
       connection = (await d.ipc('get_dashboard')).connections[0];
@@ -410,7 +418,7 @@ export async function nativeSuite(options, record) {
     await step('B27 Automatic provider model discovery, selection and saved credentials through real IPC', async () => {
       await d.click('#primary-nav [data-route="connections"]');
       await d.click('#add-connection-button');
-      for (const [selector,value] of [['#connection-name','Discovered connection'],['#base-url','https://models.example.invalid/v1'],['#api-key','fixture-discovery-key'],['#models','manual-model | Keep this name']]) await d.browser.$(selector).setValue(value);
+      await fillEditor([['#connection-name','Discovered connection'],['#base-url','https://models.example.invalid/v1'],['#api-key','fixture-discovery-key'],['#models','manual-model | Keep this name']]);
       await until(async()=>await d.browser.$('#model-discovery').getAttribute('data-status')==='available','Automatic model discovery did not finish');
       assert.equal((await d.browser.$$('[data-model-list] label')).length,2);
       assert.ok(server.modelRequests.some(r=>r.method==='GET'&&r.bearer&&r.path==='/model-discovery/v1/models'));
@@ -465,7 +473,7 @@ export async function nativeSuite(options, record) {
       // exists. Check persisted preferences, not that compatibility-only DTO.
       const selectionBefore=savedPreferences();
       await d.click('#add-connection-button');
-      for(const [selector,value] of [['#connection-name','Home connection'],['#base-url','https://models.example.invalid/v1'],['#api-key','fixture-home-key'],['#models','home-model | Home Model']]) await d.browser.$(selector).setValue(value);
+      await fillEditor([['#connection-name','Home connection'],['#base-url','https://models.example.invalid/v1'],['#api-key','fixture-home-key'],['#models','home-model | Home Model']]);
       await d.click('#save-connection');
       await until(async()=>(await d.ipc('get_dashboard')).connections.some(c=>c.name==='Home connection'),'Home connection did not save');
       let current=(await d.ipc('get_dashboard')).connections.find(c=>c.name==='Home connection');
@@ -476,34 +484,39 @@ export async function nativeSuite(options, record) {
       await d.click(`${card} [data-action="edit-connection"]`);
       assert.equal(await d.browser.$('#base-url').getValue(),current.baseUrl);
       assert.equal(await d.browser.$('#api-key').getValue(),'');
-      await d.browser.$('#models').setValue('home-model | Renamed Home Model\nsecond-model | Second Model');
+      await fillEditor([['#models','home-model | Renamed Home Model\nsecond-model | Second Model']]);
       await d.click('#save-connection');
       await until(async()=>(await d.ipc('get_dashboard')).connections.find(c=>c.id===current.id).models.length===2,'Home edit did not save');
-      await until(async()=>(await d.browser.$(card).getText()).includes('2 个模型'),'Home model summary did not refresh');
+      await until(async()=>(await d.browser.$$(`${card} .model-row`)).length===2,'Provider model list did not refresh');
       assert.equal(savedPreferences(),selectionBefore);
       assert.equal((await d.ipc('get_dashboard')).deployments.length,before);
       if(options.evidenceRoot) await d.browser.saveScreenshot(path.join(options.evidenceRoot,'native-home-connections.png'));
       await d.click(`${card} [data-action="deploy-connection"]`);
-      assert.equal(await d.browser.$('#modal-root #deployment-preview').isExisting(),false);
-      assert.equal(await d.browser.$('#apply-deployment').isEnabled(),true);
+      assert.equal(await d.browser.$('#publication-provider').getValue(),current.id);
+      await d.browser.$('#apply-deployment').waitForClickable();
       // Preview VS Code only and leave CLI outside this review.
       const vsTarget=(await d.ipc('get_dashboard')).clients.find(c=>c.kind==='vs-code-copilot'&&c.detected);
       for(const checkbox of await d.browser.$$('input[name="deployment-target"]')) {
         if(await checkbox.isEnabled() && await checkbox.isSelected() !== ((await checkbox.getValue())===vsTarget.id)) await checkbox.click();
       }
-      await d.click('#preview-deployment');
+      await d.browser.$('#deployment-preview .deployment-write-details').waitForExist();
       await d.browser.$('#apply-deployment').waitForClickable();
+      assert.deepEqual(await d.browser.execute(() =>
+        [...document.querySelectorAll('input[name="deployment-target"]:checked')].map(input => input.value)
+      ), [vsTarget.id]);
       assert.equal((await d.ipc('get_dashboard')).deployments.length,before);
-      await d.click('[data-deployment-close]');
+      await d.click('.modal-header [data-modal-close]');
       await d.ipc('delete_connection',{connectionId:current.id});
     });
     await step('B29 VS Code sign-in never spawns and scopes the reviewed client', async () => {
       await d.click('#primary-nav [data-route="clients"]');
       const accountDetails=await d.browser.$('#account-panel').parentElement();
       if(await accountDetails.getAttribute('open')===null) await accountDetails.$('summary').click();
+      await d.browser.$('input[name="account-surface"][value="vsCodeCopilot"]:enabled').waitForExist();
       for(const checkbox of await d.browser.$$('input[name="account-surface"]')) {
         if(await checkbox.isEnabled() && await checkbox.isSelected() !== ((await checkbox.getValue())==='vsCodeCopilot')) await checkbox.click();
       }
+      await d.browser.$('[data-account-action="preview"]').scrollIntoView({block:'center'});
       await d.click('[data-account-action="preview"]');
       await d.browser.$('.account-plan-operation').waitForExist();
       assert.equal((await d.browser.$$('.account-plan-operation')).length,1);
@@ -588,7 +601,7 @@ export async function nativeSuite(options, record) {
       assert.ok((await d.ipc('get_account_status')).loginRuns.some(r=>r.id===manualRun.run.id&&r.status==='cancelled'));
       assert.doesNotMatch(fs.readFileSync(file('config/CopilotBYOKManager/login-runs.json'),'utf8'),/PRIVATE_TOKEN|SENTINEL/);
     });
-    await step('B32 Current configuration reads, direct publication and owned revoke after manual edits', async () => {
+    await step('B32 Current configuration reads, reviewed overwrite and owned revoke after manual edits', async () => {
       const fresh = await put({id:null,name:'Reviewed revoke fixture'});
       const target=(await d.ipc('get_dashboard')).clients.find(c=>c.kind==='vs-code-copilot'&&c.detected);
       const deployment=await d.ipc('preview_deployment',{connectionId:fresh.id,targetIds:[target.id]});
@@ -606,19 +619,33 @@ export async function nativeSuite(options, record) {
       assert.equal(manual.name,'Manually renamed');assert.equal(manual.modelCount,2);
       await d.click('#primary-nav [data-route="overview"]');
       await d.click('#refresh-button');
-      await until(async()=>(await d.browser.$(`.manager-client-row[data-client-id="${target.id}"]`).getText()).includes('Manually renamed'),'Current provider name did not refresh');
-      await d.click('#primary-nav [data-route="clients"]');
+      const row='[data-roster-app="vscode"]';
+      await until(async()=>(await d.browser.$(row).getText()).includes('Manually renamed'),'Current provider name did not refresh');
+      await d.click(`${row} [data-action="open-app-group"]`);
       const card=`.client-card[data-client-id="${target.id}"]`;
       await d.browser.$(`${card} .app-provider-select`).selectByAttribute('value',fresh.id);
       await d.click(`${card} [data-action="deploy-client"]`);
-      await until(async()=> (await current()).sources.find(s=>s.connectionId===fresh.id)?.name===fresh.name,'One-click publication did not apply');
+      const modifiedTarget = `input[name="deployment-target"][value="${target.id}"]`;
+      assert.equal(await d.browser.$(modifiedTarget).isSelected(), false);
+      await d.click(modifiedTarget);
+      await d.browser.$('[data-overwrite-local]').waitForExist();
+      assert.equal(await d.browser.$('#apply-deployment').isEnabled(),false);
+      assert.equal((await current()).sources.find(s=>s.connectionId===fresh.id)?.name,'Manually renamed');
+      await d.click('[data-overwrite-local]');
+      await d.click('#apply-deployment');
+      await until(async()=> (await current()).sources.find(s=>s.connectionId===fresh.id)?.name===fresh.name,'Reviewed publication did not apply');
       await until(async()=>!(await d.browser.$('#inline-deployment').isExisting()),'Publication did not finish');
       fs.writeFileSync(settings,'{invalid');
       assert.equal((await current()).state,'unavailable');
       fs.writeFileSync(settings,originalCatalog);
       const removed=JSON.parse(originalCatalog).filter(g=>g.name!==fresh.name);
       fs.writeFileSync(settings,JSON.stringify(removed));
-      assert.ok(!(await current()).sources.some(s=>s.connectionId===fresh.id));
+      // A removed entry retains its binding so the next publication can require review.
+      const missing = (await current()).sources.filter(s => s.connectionId === fresh.id);
+      assert.equal(missing.length, 1);
+      assert.equal(missing[0].notObserved, true);
+      assert.equal(missing[0].modelCount, 0);
+      assert.equal(missing[0].syncState, 'locallyModified');
       fs.writeFileSync(settings,originalCatalog);
       const revoke=await d.ipc('preview_revoke_and_delete',{connectionId:fresh.id});
       const result=await d.ipc('apply_deployment_plan',{planId:revoke.id,confirmed:true});
@@ -633,9 +660,11 @@ export async function nativeSuite(options, record) {
       }
       write('private/installed-delayed-copilot-app','1');
       await d.click('#primary-nav [data-route="clients"]'); await d.click('#refresh-button');
-      await until(async()=>(await d.browser.$$('[data-install-action="install-all"]')).length===1,'Installation controls did not refresh');
+      await d.browser.$('#installation-details').waitForExist();
       const details=await d.browser.$('#installation-panel').parentElement();
       if(await details.getAttribute('open')===null) await details.$('summary').click();
+      await until(async()=>(await d.browser.$$('[data-install-action="install-all"]:enabled')).length===1,'Installation controls did not refresh');
+      await d.browser.$('[data-install-action="install-all"]').scrollIntoView({block:'center'});
       await d.click('[data-install-action="install-all"]'); await d.click('[data-install-confirm]');
       await d.browser.$('.install-modal progress[value="20"]').waitForExist();
       assert.equal(await d.browser.$('[data-install-modal-close]').isEnabled(),false);

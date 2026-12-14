@@ -8,6 +8,8 @@ Scheduled checks and installation are independent preferences in the [manager up
 
 The local 0.5.0 build passed 413 Rust tests, 123 web tests, 30 release tests and 40 browser scenarios. Three isolated Windows launches against a loopback release fixture verified default-off behavior, restart persistence, overdue checks and rate-limit handling. The browser fixture simulated setup handoff and verification failure. Installing an upgrade and relaunching on a clean Windows installation remain open.
 
+Windows NativeCore run `release-050-core-6` passed 20 core cases and skipped 14 deferred cases. The updated suite uses the visible language and model controls and checks that a locally edited VS Code target needs explicit selection and overwrite confirmation. It also verifies that removing a provider outside the manager leaves a reviewable binding with no observed models. The suite used isolated files, fake accounts and simulated installers.
+
 ## 2026-12-08 · Provider editor and deployment presets
 
 The provider editor offers eight bundled templates and a local request URL guide. Explicit model probes use the selected protocol with bounded output. A model's observed tool calling, vision or reasoning value can be copied into the editable draft or set by hand. [Provider editor](provider-model-discovery.md)
