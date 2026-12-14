@@ -128,6 +128,14 @@ pub(crate) fn observe_reference(reference: &str) -> crate::domain::CredentialObs
     }
 }
 
+#[cfg(any(
+    test,
+    feature = "local-e2e",
+    windows,
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd"
+))]
 fn presence(present: bool) -> CredentialState {
     if present {
         CredentialState::Stored
