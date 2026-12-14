@@ -15,6 +15,7 @@ const MAX_WRITES: usize = 160;
 #[serde(tag = "kind", content = "location", rename_all = "camelCase")]
 pub enum Resource {
     File(PathBuf),
+    WslFile(Box<crate::adapters::wsl::WslFile>),
     AppSqlite(Box<crate::adapters::github_app::sqlite::AppResource>),
     AppManualProvider(Box<crate::adapters::github_app::sqlite::manual::ManualProvider>),
     #[cfg(windows)]
@@ -24,6 +25,7 @@ pub enum Resource {
 impl Resource {
     pub fn key(&self) -> String {
         match self {
+            Self::WslFile(file) => file.key(),
             Self::AppSqlite(resource) => resource.key(),
             Self::AppManualProvider(resource) => resource.key(),
             Self::File(path) => {
@@ -44,6 +46,7 @@ impl Resource {
 
     pub fn read(&self) -> AppResult<Option<Vec<u8>>> {
         match self {
+            Self::WslFile(file) => file.read(),
             Self::AppSqlite(resource) => resource.read(),
             Self::AppManualProvider(resource) => resource.read(),
             Self::File(path) => safe_io::read_optional(path, MAX_RESOURCE_BYTES),
@@ -91,6 +94,10 @@ impl Resource {
         authorize: &dyn Fn(&Resource) -> AppResult<()>,
     ) -> AppResult<()> {
         match self {
+            Self::WslFile(file) => {
+                authorize(self)?;
+                file.write(expected, bytes)
+            }
             Self::AppManualProvider(resource) => {
                 resource.write(expected, bytes, || authorize(self))
             }
@@ -186,6 +193,22 @@ pub struct PreparedWrite {
 }
 
 impl PreparedWrite {
+    pub(crate) fn for_registry(resource: Resource, after: Option<Vec<u8>>) -> AppResult<Self> {
+        match resource {
+            Resource::File(path) => Self::file(&path, after, false),
+            resource @ Resource::WslFile(_) => Ok(Self {
+                before: resource.read()?,
+                resource,
+                after,
+                restore_mode: Some(0o600),
+                write_mode: Some(0o600),
+            }),
+            _ => Err(AppError::Unsupported(
+                "Unsupported provider registry resource".into(),
+            )),
+        }
+    }
+
     pub fn file(path: &Path, after: Option<Vec<u8>>, preserve_mode: bool) -> AppResult<Self> {
         let path = safe_io::resource_path(path)?;
         let resource = Resource::File(path.clone());

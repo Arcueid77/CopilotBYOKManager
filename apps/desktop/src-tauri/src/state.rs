@@ -138,6 +138,57 @@ impl StateStore {
         &self.state.connections
     }
 
+    pub(crate) fn cli_registries(&self) -> &[PathBuf] {
+        &self.state.cli_registries
+    }
+
+    pub(crate) fn environments(&self) -> &[crate::target_registration::Environment] {
+        &self.state.environments
+    }
+
+    pub(crate) fn register_environment(
+        &mut self,
+        entry: crate::target_registration::Environment,
+    ) -> AppResult<bool> {
+        entry.validate()?;
+        self.ensure_writable()?;
+        if self.state.environments.contains(&entry) {
+            return Ok(false);
+        }
+        if self.state.environments.len() >= 16 {
+            return Err(AppError::InvalidInput(
+                "Too many registered runtime environments".into(),
+            ));
+        }
+        let mut next = self.state.clone();
+        next.environments.push(entry);
+        self.replace_state(next)?;
+        Ok(true)
+    }
+
+    pub(crate) fn register_cli_directory(&mut self, directory: &Path) -> AppResult<bool> {
+        use crate::adapters::copilot_cli::routing;
+        self.ensure_writable()?;
+        let path = routing::checked(&directory.join("providers.json"))?;
+        if !directory.is_dir() {
+            return Err(AppError::Config(
+                "The selected CLI directory is unavailable".into(),
+            ));
+        }
+        if self.state.cli_registries.contains(&path) {
+            return Ok(false);
+        }
+        if self.state.cli_registries.len() >= routing::MAX_REGISTERED {
+            return Err(AppError::InvalidInput(
+                "Too many registered Copilot CLI directories".into(),
+            ));
+        }
+        let mut next = self.state.clone();
+        next.cli_registries.push(path);
+        self.replace_state(next)?;
+        Ok(true)
+    }
+
     pub(crate) fn import_providers(
         &mut self,
         revision: &str,
@@ -168,14 +219,39 @@ impl StateStore {
                 writes.push((connection.secret_ref.clone(), key));
             }
         }
+        self.commit_staged_credentials(next, &writes)?;
+        result.keys_imported = writes.len();
+        Ok(result)
+    }
+
+    pub(crate) fn import_config_bundle(
+        &mut self,
+        revision: &str,
+        connections: Vec<Connection>,
+        presets: Vec<crate::deployment_presets::DeploymentPreset>,
+        credentials: &[(String, &str)],
+    ) -> AppResult<()> {
+        if self.revision()? != revision {
+            return Err(AppError::PlanChanged);
+        }
+        let mut next = self.state.clone();
+        next.connections = connections;
+        next.deployment_presets = presets;
+        self.commit_staged_credentials(next, credentials)
+    }
+
+    fn commit_staged_credentials(
+        &mut self,
+        next: PersistentState,
+        writes: &[(String, &str)],
+    ) -> AppResult<()> {
         if writes.is_empty() {
-            self.replace_state(next)?;
-            return Ok(result);
+            return self.replace_state(next);
         }
         serialized_state(&next)?;
         let mut attempted = 0;
         let saved = (|| {
-            for (reference, key) in &writes {
+            for (reference, key) in writes {
                 if secrets::get(reference)?.is_some() {
                     return Err(AppError::PlanChanged);
                 }
@@ -201,8 +277,7 @@ impl StateStore {
             }
             return Err(error);
         }
-        result.keys_imported = writes.len();
-        Ok(result)
+        Ok(())
     }
 
     pub fn deployments(&self) -> &[DeploymentRecord] {
@@ -327,7 +402,22 @@ impl StateStore {
 
     pub fn secret_for(&self, connection: &Connection) -> AppResult<Option<String>> {
         validation::validate_connection(connection)?;
-        secrets::get(&format!("connection:{}", connection.id))
+        secrets::get(&connection.secret_ref)
+    }
+
+    pub(crate) fn presets(&self) -> &[crate::deployment_presets::DeploymentPreset] {
+        &self.state.deployment_presets
+    }
+
+    pub(crate) fn save_presets(
+        &mut self,
+        presets: Vec<crate::deployment_presets::DeploymentPreset>,
+    ) -> AppResult<()> {
+        self.ensure_writable()?;
+        let mut next = self.state.clone();
+        next.deployment_presets = presets;
+        validation::validate_persistent_state(&next)?;
+        self.replace_state(next)
     }
 
     pub fn upsert_connection(&mut self, input: ConnectionInput) -> AppResult<Connection> {
@@ -520,12 +610,9 @@ impl StateStore {
             return Err(error);
         }
 
-        let credential_cleanup_warning = secrets::delete(&format!("connection:{}", connection.id))
-            .err()
-            .map(|_| {
-                "Connection deletion completed, but its OS credential could not be removed"
-                    .to_string()
-            });
+        let credential_cleanup_warning = secrets::delete(&connection.secret_ref).err().map(|_| {
+            "Connection deletion completed, but its OS credential could not be removed".to_string()
+        });
         Ok(DeleteConnectionResult {
             deleted: true,
             credential_cleanup_warning,
@@ -588,7 +675,7 @@ impl StateStore {
     }
 }
 
-fn next_revision(previous: u64) -> AppResult<u64> {
+pub(crate) fn next_revision(previous: u64) -> AppResult<u64> {
     previous.checked_add(1).ok_or_else(|| {
         AppError::InvalidInput("Provider configuration revision limit reached".into())
     })

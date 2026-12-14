@@ -1328,6 +1328,8 @@ mod tests {
             observed_at: now,
         };
         let make = |name: &str, detected| ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: name.into(),
             kind: ClientKind::JetBrainsCopilot,

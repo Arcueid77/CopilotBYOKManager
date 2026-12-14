@@ -166,11 +166,14 @@ impl SyncCatalog<'_> {
         let Some(desired) = desired else {
             return (SyncState::Unknown, None);
         };
-        if self
-            .credentials
-            .get(&connection.id)
-            .is_some_and(|c| c.state == CredentialState::Unavailable)
-        {
+        if self.credentials.get(&connection.id).is_some_and(|c| {
+            matches!(
+                c.state,
+                CredentialState::Unavailable
+                    | CredentialState::Locked
+                    | CredentialState::PermissionDenied
+            )
+        }) {
             return (SyncState::Unknown, None);
         }
         let (Some(baseline), Some(secret_revision)) = (
@@ -223,14 +226,15 @@ impl SyncCatalog<'_> {
             let Some(connection) = self.connection(&proof.connection_id) else {
                 continue;
             };
+            let projected = proof.desired_connection(connection);
             let desired = match kind {
-                ClientKind::VsCodeCopilot => adapters::vscode::desired_structure(connection),
+                ClientKind::VsCodeCopilot => adapters::vscode::desired_structure(&projected),
                 ClientKind::JetBrainsCopilot => {
-                    adapters::jetbrains::byok::desired_structure(connection, self.owner)
+                    adapters::jetbrains::byok::desired_structure(&projected, self.owner)
                 }
                 ClientKind::CopilotCli => {
                     adapters::copilot_cli::provider_registry::desired_structure(
-                        connection, self.owner,
+                        &projected, self.owner,
                     )
                 }
                 ClientKind::GithubCopilotApp => unreachable!(),
@@ -290,40 +294,70 @@ pub(crate) fn observe(
                 result.sources = catalog.unobserved_target(target);
                 return result;
             }
-            let path = match target.kind {
-                ClientKind::VsCodeCopilot => target.path.clone(),
-                ClientKind::JetBrainsCopilot => adapters::jetbrains::byok::store_path()
-                    .ok()
-                    .map(|p| p.to_string_lossy().into_owned()),
-                ClientKind::CopilotCli => Some("providers.json".into()),
-                ClientKind::GithubCopilotApp => None,
+            let path = if let Some(remote) = target.wsl_file() {
+                Some(remote.key())
+            } else {
+                match target.kind {
+                    ClientKind::VsCodeCopilot => target.path.clone(),
+                    ClientKind::JetBrainsCopilot => adapters::jetbrains::byok::store_path()
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                    ClientKind::CopilotCli => adapters::copilot_cli::registry_for(target)
+                        .ok()
+                        .map(|path| path.to_string_lossy().into_owned()),
+                    ClientKind::GithubCopilotApp => None,
+                }
             };
             result.state = ConfigurationState::Unavailable;
             if let Some(path) = path {
                 let sources = catalogs
                     .entry((target.kind, path.clone()))
                     .or_insert_with(|| {
-                        let (resource, mut sources) = match target.kind {
-                            ClientKind::VsCodeCopilot | ClientKind::JetBrainsCopilot => {
-                                let path = Path::new(&path);
-                                let resource = crate::transaction::Resource::File(
-                                    crate::safe_io::resource_path(path)?,
-                                );
-                                let sources = if target.kind == ClientKind::VsCodeCopilot {
-                                    adapters::vscode::observe_current(path)?
-                                } else {
-                                    adapters::jetbrains::byok::observe_current(path)?
-                                };
-                                (resource, sources)
+                        let (resource, mut sources) = if let Some(remote) = target.wsl_file() {
+                            let resource =
+                                crate::transaction::Resource::WslFile(Box::new(remote.clone()));
+                            let bytes = resource.read()?;
+                            let sources = match target.kind {
+                                ClientKind::CopilotCli => {
+                                    adapters::copilot_cli::provider_registry::observe_bytes(
+                                        bytes.as_deref(),
+                                        catalog.connections,
+                                        catalog.owner,
+                                    )?
+                                    .unwrap_or_default()
+                                }
+                                ClientKind::JetBrainsCopilot => {
+                                    adapters::jetbrains::byok::observe_bytes(bytes.as_deref())?
+                                }
+                                _ => return Err(crate::error::AppError::PlanChanged),
+                            };
+                            (resource, sources)
+                        } else {
+                            match target.kind {
+                                ClientKind::VsCodeCopilot | ClientKind::JetBrainsCopilot => {
+                                    let path = Path::new(&path);
+                                    let resource = crate::transaction::Resource::File(
+                                        crate::safe_io::resource_path(path)?,
+                                    );
+                                    let sources = if target.kind == ClientKind::VsCodeCopilot {
+                                        adapters::vscode::observe_current(path)?
+                                    } else {
+                                        adapters::jetbrains::byok::observe_current(path)?
+                                    };
+                                    (resource, sources)
+                                }
+                                ClientKind::CopilotCli => (
+                                    adapters::copilot_cli::provider_registry::resource(Path::new(
+                                        &path,
+                                    ))?,
+                                    adapters::copilot_cli::observe_current(
+                                        Path::new(&path),
+                                        catalog.connections,
+                                        catalog.owner,
+                                    )?,
+                                ),
+                                ClientKind::GithubCopilotApp => unreachable!(),
                             }
-                            ClientKind::CopilotCli => (
-                                adapters::copilot_cli::provider_registry::resource()?,
-                                adapters::copilot_cli::observe_current(
-                                    catalog.connections,
-                                    catalog.owner,
-                                )?,
-                            ),
-                            ClientKind::GithubCopilotApp => unreachable!(),
                         };
                         catalog.reconcile_json(
                             target.kind,

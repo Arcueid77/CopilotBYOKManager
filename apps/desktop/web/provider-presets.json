@@ -1,0 +1,10 @@
+[
+  { "id": "openai", "name": "OpenAI", "providerKind": "openai", "protocol": "chat-completions", "baseUrl": "https://api.openai.com/v1", "headers": {} },
+  { "id": "anthropic", "name": "Anthropic", "providerKind": "anthropic", "protocol": "messages", "baseUrl": "https://api.anthropic.com", "headers": { "anthropic-version": "2023-06-01" } },
+  { "id": "azure", "name": "Azure OpenAI", "providerKind": "azure", "protocol": "chat-completions", "baseUrl": "https://your-resource.openai.azure.com/openai/v1", "headers": { "api-key": "${apiKey}" } },
+  { "id": "openrouter", "name": "OpenRouter", "providerKind": "openai", "protocol": "chat-completions", "baseUrl": "https://openrouter.ai/api/v1", "headers": {} },
+  { "id": "deepseek", "name": "DeepSeek", "providerKind": "openai", "protocol": "chat-completions", "baseUrl": "https://api.deepseek.com/v1", "headers": {} },
+  { "id": "ollama", "name": "Ollama", "providerKind": "local", "protocol": "chat-completions", "baseUrl": "http://127.0.0.1:11434/v1", "headers": {} },
+  { "id": "vllm", "name": "vLLM", "providerKind": "local", "protocol": "chat-completions", "baseUrl": "http://127.0.0.1:8000/v1", "headers": {} },
+  { "id": "litellm", "name": "LiteLLM", "providerKind": "local", "protocol": "chat-completions", "baseUrl": "http://127.0.0.1:4000/v1", "headers": {} }
+]

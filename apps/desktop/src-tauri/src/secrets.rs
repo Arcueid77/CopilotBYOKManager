@@ -106,11 +106,10 @@ pub fn get(secret_ref: &str) -> AppResult<Option<String>> {
     }
 }
 
-pub fn observe(connection_id: &str) -> crate::domain::CredentialObservation {
-    let reference = format!("connection:{connection_id}");
+pub(crate) fn observe_reference(reference: &str) -> crate::domain::CredentialObservation {
     #[cfg(test)]
     if let Some(present) =
-        TEST_CREDENTIALS.with(|values| values.borrow().as_ref().map(|v| v.contains_key(&reference)))
+        TEST_CREDENTIALS.with(|values| values.borrow().as_ref().map(|v| v.contains_key(reference)))
     {
         return CredentialObservation {
             state: presence(present),
@@ -119,13 +118,13 @@ pub fn observe(connection_id: &str) -> crate::domain::CredentialObservation {
     #[cfg(feature = "local-e2e")]
     if crate::test_support::active() {
         return CredentialObservation {
-            state: crate::test_support::credential_present(&reference)
+            state: crate::test_support::credential_present(reference)
                 .map(presence)
                 .unwrap_or(CredentialState::Unavailable),
         };
     }
     CredentialObservation {
-        state: observe_entry(&reference),
+        state: observe_entry(reference),
     }
 }
 
@@ -137,13 +136,7 @@ fn presence(present: bool) -> CredentialState {
     }
 }
 
-#[cfg(any(
-    test,
-    windows,
-    target_os = "linux",
-    target_os = "freebsd",
-    target_os = "openbsd"
-))]
+#[cfg(any(test, windows, target_os = "freebsd", target_os = "openbsd"))]
 fn observe_entry(reference: &str) -> CredentialState {
     // These keyring backends implement an attribute lookup. The default trait
     // implementation on macOS reads the password and must not be used.
@@ -155,6 +148,75 @@ fn observe_entry(reference: &str) -> CredentialState {
         Err(KeyringError::NoEntry) => presence(false),
         Err(_) => CredentialState::Unavailable,
     }
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn observe_entry(reference: &str) -> CredentialState {
+    use dbus::blocking::Connection;
+    use std::{collections::HashMap, time::Duration};
+    let bus = match Connection::new_session() {
+        Ok(bus) => bus,
+        Err(error) => return bus_error(error.name()),
+    };
+    let proxy = bus.with_proxy(
+        "org.freedesktop.secrets",
+        "/org/freedesktop/secrets",
+        Duration::from_millis(1250),
+    );
+    let attributes = HashMap::from([
+        ("service", SERVICE),
+        ("username", reference),
+        ("target", "default"),
+    ]);
+    let result: Result<(Vec<dbus::Path<'static>>, Vec<dbus::Path<'static>>), dbus::Error> = proxy
+        .method_call(
+            "org.freedesktop.Secret.Service",
+            "SearchItems",
+            (attributes,),
+        );
+    match result {
+        Ok((unlocked, locked)) => secret_service_presence(unlocked.len(), locked.len()),
+        Err(error) => bus_error(error.name()),
+    }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn secret_service_presence(unlocked: usize, locked: usize) -> CredentialState {
+    match (unlocked, locked) {
+        (1, 0) => CredentialState::Stored,
+        (0, 0) => CredentialState::Missing,
+        (0, 1) => CredentialState::Locked,
+        _ => CredentialState::Unavailable,
+    }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn bus_error(name: Option<&str>) -> CredentialState {
+    match name {
+        Some(
+            "org.freedesktop.DBus.Error.AccessDenied"
+            | "org.freedesktop.Secret.Error.PermissionDenied",
+        ) => CredentialState::PermissionDenied,
+        Some("org.freedesktop.Secret.Error.IsLocked") => CredentialState::Locked,
+        _ => CredentialState::Unavailable,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn secret_service_distinguishes_unavailable_locked_denied_and_missing() {
+    assert_eq!(secret_service_presence(0, 0), CredentialState::Missing);
+    assert_eq!(secret_service_presence(0, 1), CredentialState::Locked);
+    assert_eq!(secret_service_presence(1, 0), CredentialState::Stored);
+    assert_eq!(secret_service_presence(1, 1), CredentialState::Unavailable);
+    assert_eq!(
+        bus_error(Some("org.freedesktop.DBus.Error.AccessDenied")),
+        CredentialState::PermissionDenied
+    );
+    assert_eq!(
+        bus_error(Some("org.freedesktop.DBus.Error.ServiceUnknown")),
+        CredentialState::Unavailable
+    );
 }
 
 #[cfg(all(not(test), target_os = "macos"))]

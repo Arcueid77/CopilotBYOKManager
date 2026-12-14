@@ -41,9 +41,83 @@ fn proof(write: &PreparedWrite, c: &Connection, projection: &str) -> TargetOwner
         structure_fingerprint: None,
         secret_revision: None,
         header_revision: None,
+        preset_model_ids: Vec::new(),
         target_fingerprint: "f".repeat(64),
         deployed_at: chrono::Utc::now(),
     }
+}
+
+#[test]
+fn preset_merge_retains_independent_provider_and_model_groups_in_one_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("providers.json");
+    fs::write(&path, FIXTURE).unwrap();
+    let first = connection("work");
+    let second = connection("personal");
+    let (work, _) = prepare_at(&path, &first, Some("fixture-work"), "owner", &[], false).unwrap();
+    let (personal, _) = prepare_at(
+        &path,
+        &second,
+        Some("fixture-personal"),
+        "owner",
+        &[],
+        false,
+    )
+    .unwrap();
+    let combined = merge_preset_projection(
+        work.after.as_deref(),
+        personal.after.as_deref(),
+        "owner",
+        &second.id,
+    )
+    .unwrap();
+    assert_eq!(work.before, personal.before);
+    let original: serde_json::Value = serde_json::from_slice(FIXTURE).unwrap();
+    let combined: serde_json::Value = serde_json::from_slice(&combined).unwrap();
+    for (field, extra) in [("providers", 2), ("models", 4)] {
+        let before = original[field].as_array().unwrap();
+        let after = combined[field].as_array().unwrap();
+        assert_eq!(after.len(), before.len() + extra);
+        assert!(after.starts_with(before));
+    }
+}
+
+#[test]
+fn default_and_registered_registries_have_independent_ownership() {
+    use super::super::routing;
+    let root = tempfile::tempdir().unwrap();
+    let default = root.path().join("providers.json");
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let work = routing::checked(&work.join("providers.json")).unwrap();
+    with_test_path(&default, || {
+        let default = routing::checked(&default).unwrap();
+        let instances = super::super::discover_targets(&[work.clone(), default.clone()]);
+        assert_eq!(instances.len(), 2);
+        assert_eq!(instances[0].id, routing::DEFAULT_ID);
+        assert_ne!(instances[0].id, instances[1].id);
+        let connection = connection("same");
+        let (local, claim) = prepare_at(&default, &connection, None, "owner", &[], false).unwrap();
+        let owner = proof(&local, &connection, &claim.unwrap());
+        persist(&local);
+        let (remote, claim) = prepare_at(&work, &connection, None, "owner", &[], false).unwrap();
+        let work_owner = proof(&remote, &connection, &claim.unwrap());
+        persist(&remote);
+        assert!(prepare_at(
+            &work,
+            &connection,
+            None,
+            "owner",
+            std::slice::from_ref(&owner),
+            true
+        )
+        .is_err());
+        let (remove_work, _) =
+            prepare_at(&work, &connection, None, "owner", &[work_owner], true).unwrap();
+        persist(&remove_work);
+        assert_eq!(local.after, local.resource.read().unwrap());
+        assert!(observe_at(&work, &[], "owner").unwrap().is_none());
+    });
 }
 
 #[test]
@@ -209,6 +283,8 @@ fn protocols_headers_limits_and_local_no_key_are_projected_without_default_selec
     local.models[0].capabilities.tool_calling = Some(false);
     assert!(prepare_at(&path, &local, None, "owner", &[], false).is_err());
     let target = crate::domain::ClientTarget {
+        environment: None,
+        registry_path: None,
         version: None,
         id: "fixture-cli".into(),
         kind: crate::domain::ClientKind::CopilotCli,
@@ -282,6 +358,8 @@ fn projected_fingerprint_uses_registry_after_bytes_and_external_edits_invalidate
         use crate::domain::{ClientKind, ClientStatus, ClientTarget};
         let c = connection("a");
         let target = ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "copilot-cli:user-environment".into(),
             kind: ClientKind::CopilotCli,

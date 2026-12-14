@@ -1,6 +1,6 @@
 # Copilot CLI provider registry
 
-Reviewed 2026-10-22. The adapter writes `~/.copilot/providers.json` on Windows, macOS and Linux. Multiple providers coexist, each with all enabled models. Updating or revoking a Connection changes only its scoped group. Manual providers and other Connections remain. Start a new CLI session and choose a model with `/model`; this manager leaves the saved default unchanged. A session without GitHub sign-in can start with `copilot --model <provider>/<model>` using the IDs shown in the publication preview.
+The adapter writes the selected provider registry on Windows, macOS and Linux. The normal route is `COPILOT_PROVIDERS_CONFIG`, then `COPILOT_HOME/providers.json`, then `~/.copilot/providers.json`. Multiple providers coexist, each with all enabled models. Updating or revoking a Connection changes only its scoped group. Manual providers and other Connections remain. Start a new CLI session and choose a model with `/model`; this manager leaves the saved default unchanged. A session without GitHub sign-in can start with `copilot --model <provider>/<model>` using the IDs shown in the publication preview.
 
 ## Official provenance
 
@@ -28,7 +28,9 @@ Only the selected Connection's OS-held provider key is materialized. The registr
 
 Republishing a Connection with a durably owned legacy environment route removes that same route in the prepared transaction, after verifying its live ownership markers. Old proofs still support revocation. Other Connections' and independently configured environment routes remain; when the registry becomes empty those routes may become active again. Existing terminals can retain legacy variables; open a new terminal after an upgrade.
 
-The registry is included in native fingerprints, prepare-all writes, before/after journaling, conditional rollback and recovery path allowlists. Invalid/ambiguous JSON, unknown top-level schemas, dangling references, oversized data and linked/reparse paths stop publication. Custom `COPILOT_HOME` or `COPILOT_PROVIDERS_CONFIG` remains unsupported in this slice; the default file is never silently used in its place.
+Use **Apps → Add CLI configuration folder** to register another local `providers.json` root. The native file picker supplies the directory and the backend validates the file path. Each physical registry has independent observations and ownership. The default profile keeps its existing identity. Windows checks inherited variables and the current user/machine values for newly opened shells. A relative override, unsupported expansion, protected configuration name, or linked path blocks that route.
+
+The registry is included in native fingerprints, prepare-all writes, before/after journaling, conditional rollback and recovery path allowlists. Invalid/ambiguous JSON, unknown top-level schemas, dangling references, oversized data and linked/reparse paths stop publication. Legacy environment cleanup belongs to the active default registry. Restore an altered transient environment override before retrying recovery of a journal bound to that registry.
 
 On Unix, writes use mode `600`. If an otherwise byte-identical credential file is readable by other users, publication refuses the no-op and requests owner-only permissions rather than reporting a private write that did not happen.
 

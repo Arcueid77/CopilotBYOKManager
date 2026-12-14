@@ -24,7 +24,7 @@ The maintainer-approved 2026-10-15 v0.1 release scope exposes only Overview / Pr
 
 Read `docs/release-engineering.md`, `docs/release-criteria.md` and `docs/release-secrets.md` before release work. The maintainer's 2026-10-17 decision permits Windows x64 current-user NSIS and macOS Universal DMG publication without publisher signing or completed manual acceptance. Keep exact source SHA, version and SHA256SUMS. Release notes and download copy should describe features and installation, without signing or acceptance notices; never claim unperformed checks passed. Developer ID signing is optional and explicitly selected. Strict `vX.Y.Z` tags create Drafts; public promotion preserves verified Draft bytes and requires maintainer authorization, which may already be given in the current task. Local engineering alone does not authorize remote publication or settings/secret changes.
 
-CLI publication updates its installation/Connection-scoped provider and all enabled models in `~/.copilot/providers.json` after preview and explicit confirmation, without requiring prior ownership. Preserve other providers, models and the selected default. Keep stale-plan checks, private snapshots, conditional rollback and new ownership recording; revocation requires the durable binding and matching provider identity. Upgrade only the same Connection's durably owned legacy environment route, transactionally; independent routes remain untouched. Custom configuration-root overrides remain unsupported. See `docs/copilot-cli-support.md` for the pinned registry contract.
+CLI publication updates its installation/Connection-scoped provider and all enabled models in the selected provider registry after preview and explicit confirmation, without requiring prior ownership. Preserve other providers, models and the selected default. Keep stale-plan checks, private snapshots, conditional rollback and new ownership recording; revocation requires the durable binding and matching provider identity. Upgrade only the same Connection's durably owned legacy environment route from its active default profile. Public environment overrides and additional roots chosen through a native picker resolve in Rust. See `docs/copilot-cli-support.md` for the pinned registry contract.
 
 ## Branch policy
 
@@ -51,7 +51,7 @@ The checked-in implementation is a pre-release desktop application with connecte
 
 The maintainer requires automatic JetBrains GitHub Copilot BYOK deployment, not only manual runbooks. The adapter observes public IDE/profile metadata and projects reviewed plugin versions into the official runtime's dedicated `github-copilot/byok.json` namespace through normal native-held plans, ownership, journals and rollback. Shared writes are deduplicated. Only CopilotBYOKManager's own provider keys may be materialized; never read/copy GitHub login credentials, Password Safe, authentication files or conversations. Stable plugin releases from 1.13.0 qualify when their official descriptor and BYOK format pass native checks. See `docs/jetbrains-support.md`; JetBrains is not a mandatory installation dependency of the original three-surface setup.
 
-Core clean-Windows/Mac installation, native desktop behavior and real-client/request acceptance remain open. The 0.4 installation and updates milestone adds the reviewed direct Copilot App download for Windows x64 and an explicit manager release check. Resource-consumption/usage/Billing acceptance belongs to the retained extended milestone. Rider runtime work is deferred by maintainer direction.
+Core clean-Windows/Mac installation, native desktop behavior and real-client/request acceptance remain open. The 0.4 installation and updates milestone adds the reviewed direct Copilot App download for Windows x64 and an explicit manager release check. Resource-consumption/usage/Billing acceptance belongs to the retained extended milestone. Rider is included in the JetBrains adapter scope and still needs isolated runtime acceptance.
 
 The 2026-10-13 UX changes passed web/Rust and isolated browser checks. NativeIsolated B00–B32 last passed on the earlier 2026-10-12 closeout source; the changed suite was only syntax-checked for `3791283`. See `docs/implementation-status.md` and `docs/local-validation-plan.md`.
 
@@ -71,7 +71,7 @@ The required milestone does not include:
 - BYOK-provider invoice APIs or provider-reported actual charges;
 - cloud usage synchronization or multi-user cost allocation;
 - purchasing, enabling, or changing Copilot overage settings;
-- full macOS or Linux one-click installation;
+- full macOS or Linux one-click installation of external clients;
 - uploading local usage logs;
 - parsing opaque/private Copilot app stores to manufacture usage or authentication support.
 
@@ -156,7 +156,7 @@ Do not start with a large static UI mock. Build each vertical slice through doma
 
 The deployment/persistence foundation and connected feature slices above already exist. Inspect their code and current tests before selecting work; do not restart from the original prototype or replay a historical handoff as unimplemented requirements.
 
-Use the core and extended remaining-work sections in `docs/implementation-status.md` to choose the next slice. Preserve `state.json` and Usage DB migrations, native plan/ownership/recovery invariants, exact decimals, unknown/partial states and existing regression coverage. Tests must remain isolated. Real client/account/installation acceptance must use the documented dedicated environment and the maintainer's current scope; deferred Rider work is not an automatic next action.
+Use the core and extended remaining-work sections in `docs/implementation-status.md` to choose the next slice. Preserve `state.json` and Usage DB migrations, native plan/ownership/recovery invariants, exact decimals, unknown/partial states and existing regression coverage. Tests must remain isolated. Real client/account/installation acceptance must use the documented dedicated environment and the maintainer's current scope.
 
 ## Coding conventions
 

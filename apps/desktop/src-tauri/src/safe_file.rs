@@ -215,9 +215,11 @@ fn write_expected(
         }
         replace(&temp, path).map_err(|error| AppError::io(path, error))?;
         #[cfg(unix)]
-        File::open(parent)
-            .and_then(|file| file.sync_all())
-            .map_err(|error| AppError::io(parent, error))?;
+        if File::open(parent).and_then(|file| file.sync_all()).is_err() {
+            // The replacement is already visible. Returning a pre-commit error
+            // here could remove the credential the new state now references.
+            log::warn!("File replacement committed; directory synchronization was unavailable");
+        }
         Ok(())
     })();
     if result.is_err() {

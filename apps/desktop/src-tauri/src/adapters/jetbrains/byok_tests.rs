@@ -31,8 +31,41 @@ fn proof(write: &transaction::PreparedWrite, projection: String) -> TargetOwners
         structure_fingerprint: None,
         secret_revision: None,
         header_revision: None,
+        preset_model_ids: Vec::new(),
         target_fingerprint: "a".repeat(64),
         deployed_at: chrono::Utc::now(),
+    }
+}
+
+#[test]
+fn preset_merge_only_touches_the_second_reviewed_provider_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("byok.json");
+    fs::write(
+        &path,
+        br#"{"foreign-provider-config":{"preserve":true},"foreign-models-config":{}}"#,
+    )
+    .unwrap();
+    let first = connection();
+    let mut second = first.clone();
+    second.id = "second".into();
+    second.secret_ref = "connection:second".into();
+    let (one, _) = prepare(&path, &first, &[], false);
+    let (two, _) = prepare(&path, &second, &[], false);
+    let combined = merge_preset_projection(
+        one.after.as_deref(),
+        two.after.as_deref(),
+        "owner",
+        &second.id,
+    )
+    .unwrap();
+    let values = parse(Some(&combined)).unwrap();
+    assert_eq!(values.len(), 8);
+    assert_eq!(values["foreign-provider-config"], json!({"preserve":true}));
+    for connection in [&first, &second] {
+        for key in keys(&provider_name("owner", &connection.id).unwrap()) {
+            assert!(values.contains_key(&key));
+        }
     }
 }
 fn prepare(

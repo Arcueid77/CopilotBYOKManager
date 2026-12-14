@@ -340,7 +340,13 @@ The frontend never supplies a shell command.
 
 Windows 11 x64 is the primary acceptance platform. WinGet and the explicit Copilot App fallback use reviewed native plans. The fallback binds the release asset ID and its manifest-pinned byte count and SHA-256, then checks the GitHub Authenticode publisher on a write-protected file handle before launch. See [installer support](installer-support.md) for the exact policy.
 
-The About page requests the manager's public release list on demand. Native code compares numeric versions with the running application version and selects a public release with the appropriate installer. The renderer builds the release URL from a validated version and the fixed project repository.
+### Manager updates
+
+About has independent, default-off switches for automatic checks and automatic installation. The desktop shell schedules checks while running and checks the deadline again on startup and resume. Rust enforces a six-hour interval for scheduled requests, a 15-minute retry for failed checks and the GitHub retry deadline for rate limits. The private, bounded `manager-update.json` holds the switches and last observation. A restart can restore the available-version indicator. A new native check is required to issue a plan.
+
+The release list includes public pre-releases with a numeric tag and a matching platform download. The renderer constructs the release link from a validated version and the fixed repository. The installed Windows x64 edition can apply the existing one-shot setup plan automatically after a manual or scheduled check. The shell waits for an idle workspace and gives a 15-second deferral window. If the plan expires while editing, a new lookup and notice can run before the next scheduled check when both switches are on. Before download and again at handoff Rust checks permission, live installation identity, current executable, state and recovery journal. A standalone copy can explicitly install the Windows edition. The [release process](release-engineering.md) defines setup verification and relaunch.
+
+### Installation results
 
 An exit code is not success. Re-run discovery and verify the component identity/version. Bulk installation reports one result per component; partial remains partial. No automatic uninstall or downgrade is performed as rollback.
 
@@ -511,7 +517,7 @@ Managed configuration must include installation-owner and connection identity. A
 
 Separate adapters/services own public registry projection, retained legacy-route cleanup, executable discovery/version verification, official sign-in launch/evidence, official runtime quota/model data, and local usage import.
 
-CLI publication merges one stable installation/Connection-scoped provider and all enabled models into `~/.copilot/providers.json`. The v1 parser requires provider/model arrays, bounded unambiguous JSON, unique provider names and provider-local model IDs, and valid model references. Foreign entries and exact numbers are preserved. Prior ownership is not required to publish the confirmed scoped group; every Connection keeps an independent proof in the shared physical file. Revocation verifies that durable binding and removes only the exact scoped provider name and its models. The whole file is fingerprinted for stale-plan and rollback checks, while the proof's projection hashes only that provider. Default-model settings and client authentication are not read or written. Same-Connection owned legacy routes are cleared in the same prepared transaction; other environment routes stay unchanged. Recovery independently allowlists the default registry path even after CLI removal. Custom-root overrides remain unsupported. See [CLI provenance and tests](copilot-cli-support.md).
+CLI publication merges one stable installation/Connection-scoped provider and all enabled models into the selected `providers.json`. The v1 parser requires provider/model arrays, bounded unambiguous JSON, unique provider names and provider-local model IDs, and valid model references. Foreign entries and exact numbers are preserved. Prior ownership is not required to publish the confirmed scoped group; every Connection keeps an independent proof in the shared physical file. Revocation verifies that durable binding and removes only the exact scoped provider name and its models. The whole file is fingerprinted for stale-plan and rollback checks, while the proof's projection hashes only that provider. Default-model settings and client authentication are not read or written. Same-Connection owned legacy routes are cleared in the same prepared transaction; other environment routes stay unchanged. Recovery allowlists the default registry and native-approved custom paths. See [CLI provenance and tests](copilot-cli-support.md).
 
 ### GitHub Copilot app
 
@@ -569,3 +575,14 @@ The required MVP is architecturally complete only when:
 - deployment validation, ownership, journaling, rollback, redaction, and recovery satisfy the required contract.
 
 A blocked deployment recovery offers a separate native-held Keep current files review. The action removes only the bounded, validated pending journal, after matching its reviewed digest and taking the managed write locks. It never follows journal target paths or records success. Restore continues to require native-discovered resources and refuses external changes. Unknown and unreadable resources are explicit preview counts; a missing client cannot trap the user in a repeated restore failure. The confirmation warns that pending rollback data is discarded.
+## Deployment presets
+
+The optional `deploymentPresets` field preserves state schema v2 and existing last-good recovery. A preset refers to stored Connections, optional enabled upstream model IDs and local target IDs. The state file does not give a preset write authority. Imported target family hints require local instance selection.
+
+The native review resolves every provider and target, builds the regular per-provider diffs and holds a combined plan for 15 minutes. Shared VS Code, CLI and JetBrains files combine only the named managed provider projections, with identical before bytes required. A single apply consumes the plan, checks every Connection, credential, ownership record and target again, prepares all resources and journals the combined write. Conditional recovery uses the same resource allowlists. State audit and ownership advance together.
+
+A confirmed preset may write multiple independently scoped App provider rows. New providers receive one-time App write authority and durable recovery enrollment. Active background sync continues to follow all enabled models for its scoped providers. A preset must select that same scope for an already synced provider.
+
+## Configuration transfer
+
+The encrypted bundle has its own portable schema and excludes client resources and local identifiers. An expiring review binds a decoded manifest to the local state revision. Import transfers only the selected metadata and keys. New key references are staged before the atomic state commit, with conditional cleanup on failure. [Transfer contract](configuration-transfer.md)

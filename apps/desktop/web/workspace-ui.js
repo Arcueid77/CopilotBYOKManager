@@ -95,8 +95,21 @@
         return `<div class="app-config-row" data-app-group="${escape(group.id)}">${renderInstance(group.members[0], true)}</div>`;
       }
       const open = expanded.has(group.id);
-      return `<article class="app-config-row ${open ? "expanded" : ""}" data-app-group="${escape(group.id)}"><div class="app-config-main">${groupHeader(group, snapshot, data, native, open)}</div><div class="app-group-instances" id="instances-${escape(group.id)}" ${open ? "" : "hidden"}>${group.members.map(client => renderInstance(client, false)).join("")}</div></article>`;
+      return `<article class="app-config-row ${open ? "expanded" : ""}" data-app-group="${escape(group.id)}"><div class="app-config-main">${groupHeader(group, snapshot, data, native, open)}</div><div class="app-group-instances" id="instances-${escape(group.id)}" ${open ? "" : "hidden"}>${environmentInstances(group.members, renderInstance)}</div></article>`;
     }).join("")}</div>`;
+  }
+  function environmentInstances(members, renderInstance) {
+    if (!members.some(client => client.environment)) {
+      return members.map(client => renderInstance(client, false)).join("");
+    }
+    const environments = new Map();
+    for (const client of members) {
+      const label = clients.environmentLabel(client);
+      if (!environments.has(label)) environments.set(label, []);
+      environments.get(label).push(client);
+    }
+    return [...environments].map(([label, rows]) =>
+      `<section class="app-environment"><h3>${escape(label)}</h3>${rows.map(client => renderInstance(client, false)).join("")}</section>`).join("");
   }
   function displayedSources(group, snapshot, data) {
     const unique = new Map();
@@ -116,7 +129,7 @@
     return members.some(client => client.detected && data.providerImport?.targetIds?.includes(client.id));
   }
   function canManageExisting(client, snapshot, data, native) {
-    if (!native || !client?.detected || blocked(snapshot)) return false;
+    if (!native || !client?.detected || client.environment || blocked(snapshot)) return false;
     const sources = clients.configurationState(client, snapshot, data).sources;
     const app = client.kind === "github-copilot-app";
     if (app && data.appSync?.ownedConnectionIds?.length) return true;
@@ -163,6 +176,7 @@
           ${client.detail ? `<p class="manager-meta">${escape(client.detail)}</p>` : ""}
           ${client.diagnostic && client.diagnostic !== client.detail ? `<p class="manager-meta">${escape(client.diagnostic)}</p>` : ""}
           ${client.path ? `<div class="path-line" title="${escape(client.path)}">${escape(client.path)}</div>` : ""}
+          ${client.registryPath ? `<div class="path-line" title="${escape(client.registryPath)}">${escape(client.registryPath)}</div>` : ""}
           ${native && app && target.detected ? `<button class="button ghost small" data-action="manage-app-sync">${tr("实验性自动同步")}</button>` : ""}
         </details>
       </div></article>`;
@@ -230,7 +244,7 @@
     const used = [...new Set([...usedClients(provider, snapshot, data), ...clients.ordered(snapshot).filter(client => clients.syncSource(client, snapshot, provider.id)?.notObserved)])];
     const disabled = blocked(snapshot) ? "disabled" : "";
     const credential = snapshot.credentialStatuses?.[provider.id]?.state;
-    const keyStatus = credential === "unavailable" ? tr("密钥存储不可用") : provider.hasSecret ? tr("密钥已保存") : tr("未保存密钥");
+    const keyStatus = manager.credentialProblem(credential) || (provider.hasSecret ? tr("密钥已保存") : tr("未保存密钥"));
     return `<section class="provider-detail manager-connection" data-connection-id="${id}"><div class="provider-detail-header"><span class="provider-monogram">${monogram(provider.name)}</span><div class="provider-title"><h2>${escape(provider.name)}</h2><p>${escape(provider.protocol)} · ${keyStatus}</p></div><div class="provider-detail-actions"><button class="button primary small" data-action="deploy-connection" data-id="${id}" ${disabled || provider.enabled === false ? "disabled" : ""}>${icon("upload")}${tr("发布")}</button><button class="button small" data-action="edit-connection" data-id="${id}" ${disabled}>${icon("edit")}${tr("编辑")}</button><details class="provider-more"><summary class="icon-button bordered" aria-label="${tr("更多供应商操作")}">${icon("more")}</summary><div class="action-menu"><button data-action="test-connection" data-id="${id}" ${disabled || !native ? "disabled" : ""}>${tr("测试模型目录")}</button><button class="danger-text" data-action="delete-connection" data-id="${id}" ${disabled}>${tr("移除供应商")}</button></div></details></div></div>
       <section class="detail-section"><div class="detail-section-header"><h3>${tr("端点地址")}</h3></div><div class="endpoint-value mono">${escape(provider.baseUrl)}</div><p class="key-status">${icon("key")}${keyStatus} · ${tr("系统凭据库")}</p><p class="manager-probe" data-probe-id="${id}" role="status"></p></section>
       <section class="detail-section"><div class="detail-section-header"><h3>${tr("模型")} <span class="muted">${models.length}</span></h3><button class="text-button" data-action="edit-connection" data-id="${id}" ${disabled}>${tr("编辑模型")}</button></div><div class="model-list">${models.map((model, index) => `<div class="model-row">${icon("star", index ? "" : "preferred")}<div><strong>${escape(model.name)}</strong><span class="mono">${escape(model.modelId)}</span></div>${!index ? `<span class="model-tag">${tr("首选模型")}</span>` : ""}</div>`).join("") || `<p class="editor-empty">${tr("没有启用的模型")}</p>`}</div></section>

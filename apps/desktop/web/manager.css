@@ -354,6 +354,10 @@ html[data-theme="dark"] .app-icon.jetbrains { background: #382630; }
 .editor-model-row > div { min-width: 0; }
 .editor-model-row strong { display: block; font-size: 11px; font-weight: 580; }
 .editor-model-row span { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+.capability-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.model-capability-panel { margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.capability-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.capability-cost { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .editor-model-row .icon-button { width: 28px; height: 28px; flex-basis: 28px; margin-left: auto; }
 .editor-model-row .icon-button.preferred { color: #ad7a19; }
 .manual-model { display: grid; grid-template-columns: 1.1fr 1fr 36px; gap: 8px; margin-top: 11px; }
@@ -550,6 +554,8 @@ html, body { background: var(--bg); }
 .current-source .manager-meta { margin: 0; font-size: 12px; }
 .app-config-main { grid-template-columns: minmax(210px, 1fr) minmax(170px, 1fr) auto auto 32px; }
 .app-group-instances { padding: 0 18px; background: var(--panel-subtle); }
+.environment-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.app-environment > h3 { margin: 12px 0 6px; color: var(--muted); font-size: 12px; }
 .apps-list .client-card { display: grid; gap: 9px; min-height: 0; margin: 0; padding: 12px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .app-group-instances .client-card { border-top: 1px solid var(--border); }
 .apps-list .client-card-single { padding: 14px 18px; }
@@ -602,6 +608,24 @@ html, body { background: var(--bg); }
 .core-about-intro > img { flex: 0 0 54px; width: 54px; height: 54px; }
 .core-about.core-about-intro h2 { font-size: 20px; margin-bottom: 7px; }
 .core-about-intro .version { margin-left: auto; color: var(--muted); font-size: 12px; }
+.core-auto-update { grid-column: 1 / -1; }
+.core-auto-update:empty { display: none; }
+.update-options-heading, .update-option { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.update-options-heading { margin-bottom: 15px; flex-wrap: wrap; gap: 6px; }
+.update-options-heading h2, .update-options-heading .manager-meta, .update-option .manager-meta { margin: 0; }
+.update-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 22px; }
+.update-option + .update-option { padding-inline-start: 22px; border-inline-start: 1px solid var(--border); }
+.update-option label { display: inline-block; margin-bottom: 4px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.update-option .switch { align-self: flex-start; margin-top: 1px; }
+#manager-update-badge { width: 8px; height: 8px; border-radius: 50%; margin-inline-start: auto; background: var(--accent); }
+#manager-update-notice { position: fixed; right: 24px; bottom: 24px; z-index: 50; max-width: calc(100% - 48px); display: flex; align-items: center; gap: 20px; padding: 14px 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--accent-border); box-shadow: var(--shadow); }
+#manager-update-notice .button { flex-shrink: 0; }
+@media (max-width: 700px) {
+  .update-options { grid-template-columns: 1fr; gap: 14px; }
+  .update-option + .update-option { padding-inline-start: 0; border: 0; }
+  .nav-item:has(#manager-update-badge) { position: relative; }
+  #manager-update-badge { position: absolute; top: 6px; right: 6px; }
+}
 .core-window-settings { display: block; margin: 18px 0 12px; }
 .core-window-settings .appearance-picker { display: grid; grid-template-columns: 1fr minmax(150px, auto); gap: 20px; align-items: center; max-width: none; }
 .core-window-settings select { width: 100%; }
@@ -797,4 +821,39 @@ details[open]:not(.provider-more) > summary { margin-bottom: 12px; }
   .start-actions { justify-content: flex-start; }
   .import-choice-label { grid-template-columns: 16px minmax(0,1fr); }
   .import-badge { grid-column: 2; }
+}
+.provider-template-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.provider-template small:empty, [data-provider-route-status]:empty { display: none; }
+.provider-routes summary small { color: var(--muted); }
+.provider-routes dl { display: grid; gap: 8px; margin: 8px 0 0; }
+.provider-routes dt { font-weight: 600; }
+.provider-routes dd { margin: 0; overflow-wrap: anywhere; }
+.provider-routes dd small { display: block; }
+.preset-row, .preset-choice, .preset-review-target {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.preset-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.preset-row small, .preset-review-target small { display: block; color: var(--muted); }
+.preset-form, .preset-confirmations, .preset-model-choice { display: grid; gap: 8px; }
+.preset-form fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 9px; }
+.preset-form fieldset > .preset-choice { margin-bottom: 6px; }
+.preset-model-choice { margin: 8px 0 0 20px; }
+.preset-form label:has(input[type="checkbox"]), .preset-confirmations label {
+  display: flex; align-items: flex-start; gap: 8px; cursor: pointer; overflow-wrap: anywhere;
+}
+.preset-form input[type="checkbox"], .preset-confirmations input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--accent); }
+.preset-review-provider { margin-bottom: 14px; }
+.preset-review-target { margin-top: 6px; }
+.preset-review-target details { margin-top: 6px; }
+.core-about-transfer { grid-column: 1 / -1; }
+.transfer-key-choice { margin-top: 4px; }
+.transfer-provider { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: 10px; }
+.transfer-provider small, .transfer-provider code { display: block; overflow-wrap: anywhere; }
+.transfer-provider small:empty { display: none; }
+.transfer-result { display: grid; gap: 10px; }
+@media (max-width: 610px) {
+  .transfer-provider { grid-template-columns: 1fr; }
 }

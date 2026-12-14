@@ -24,8 +24,26 @@ pub struct TargetOwnership {
     pub secret_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preset_model_ids: Vec<String>,
     pub target_fingerprint: String,
     pub deployed_at: DateTime<Utc>,
+}
+
+impl TargetOwnership {
+    pub(crate) fn desired_connection<'a>(
+        &self,
+        connection: &'a crate::domain::Connection,
+    ) -> std::borrow::Cow<'a, crate::domain::Connection> {
+        if self.preset_model_ids.is_empty() {
+            return std::borrow::Cow::Borrowed(connection);
+        }
+        let mut subset = connection.clone();
+        subset
+            .models
+            .retain(|model| self.preset_model_ids.contains(&model.model_id));
+        std::borrow::Cow::Owned(subset)
+    }
 }
 
 pub fn resource_id(resource: &transaction::Resource) -> String {
@@ -102,6 +120,7 @@ pub fn validate(
             .chain(record.structure_fingerprint.iter())
             .any(|value| value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()))
             || !identities.insert((&record.target_id, &record.connection_id))
+            || !crate::deployment_presets::valid_model_ids(&record.preset_model_ids)
             || (record.target_kind == ClientKind::GithubCopilotApp
                 && record.target_id != crate::app_sync::TARGET_ID)
         {
@@ -128,6 +147,7 @@ mod tests {
             structure_fingerprint: None,
             secret_revision: None,
             header_revision: None,
+            preset_model_ids: Vec::new(),
             target_fingerprint: "old-target".into(),
             deployed_at: Utc::now(),
         };

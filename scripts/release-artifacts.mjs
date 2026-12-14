@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { assetNames } from './release-policy.mjs';
+import { assetNames, RELEASE_PLATFORMS } from './release-policy.mjs';
 import { VERSION_PATTERN } from './check-release-version.mjs';
 
 export function fileDigest(file) {
@@ -39,6 +39,15 @@ export function assertWindowsGuiApplication(file) {
     'Application payload must use the Windows GUI subsystem; console builds are not distributable');
 }
 
+export function assertLinuxExecutable(file) {
+  const bytes = readFileSync(file);
+  assert.ok(bytes.length >= 64, 'Truncated ELF header');
+  assert.equal(bytes.subarray(0, 4).toString('hex'), '7f454c46', 'Missing ELF header');
+  assert.equal(bytes[4], 2, 'Linux payload must be ELF64');
+  assert.equal(bytes[5], 1, 'Linux payload must be little-endian');
+  assert.equal(bytes.readUInt16LE(18), 62, 'Linux payload must be x86-64');
+}
+
 export function validatePlatformMetadata(metadata, { version, sha, mode, platform }) {
   assert.equal(metadata.schema, 1);
   assert.equal(metadata.version, version, 'Artifact version mismatch');
@@ -53,7 +62,7 @@ export function validatePlatformMetadata(metadata, { version, sha, mode, platfor
   assert.equal(metadata.sourceDirty, false, 'Release artifacts require a clean source tree');
   const testing = mode === 'dry-run';
   const names = assetNames(version, testing);
-  const allowed = platform === 'windows' ? [names.windows, names.standalone] : [names.macos];
+  const allowed = platform === 'windows' ? [names.windows, names.standalone] : [names[platform]];
   assert.ok(Array.isArray(metadata.files) && metadata.files.length >= 1 && metadata.files.length <= allowed.length);
   assert.equal(new Set(metadata.files.map(f => f.name)).size, metadata.files.length, 'Duplicate artifact');
   assert.ok(metadata.files.some(f => f.name === names[platform]), 'Missing required platform package');
@@ -66,6 +75,10 @@ export function validatePlatformMetadata(metadata, { version, sha, mode, platfor
     assert.equal(metadata.architecture, 'x64');
     assert.equal(metadata.signature, 'unsigned');
     assert.equal(metadata.notarization, 'not-applicable');
+  } else if (platform === 'linux') {
+    assert.equal(metadata.architecture, 'x86_64');
+    assert.equal(metadata.signature, 'unsigned');
+    assert.equal(metadata.notarization, 'not-applicable');
   } else {
     assert.equal(metadata.architecture, 'x86_64+arm64');
     assert.ok((testing ? ['ad-hoc'] : ['ad-hoc', 'developer-id']).includes(metadata.signature), 'Unexpected macOS signature');
@@ -75,9 +88,9 @@ export function validatePlatformMetadata(metadata, { version, sha, mode, platfor
 
 export function assembleRelease({ input, output, version, sha, mode, platform, notesTemplate }) {
   assert.ok(['dry-run', 'draft', 'publish'].includes(mode));
-  assert.ok(['all', 'windows', 'macos'].includes(platform));
-  assert.ok(mode === 'dry-run' || platform === 'all', 'Formal release requires both platforms');
-  const platforms = platform === 'all' ? ['windows', 'macos'] : [platform];
+  assert.ok(['all', ...RELEASE_PLATFORMS].includes(platform));
+  assert.ok(mode === 'dry-run' || platform === 'all', 'Formal release requires all platforms');
+  const platforms = platform === 'all' ? RELEASE_PLATFORMS : [platform];
   assert.ok(!readdirSafe(output).length, 'Assembly output must be empty');
   mkdirSync(output, { recursive: true });
   const manifests = platforms.map(target => {
@@ -115,8 +128,9 @@ export function verifyReleaseDirectory(directory, { version, sha, mode, platform
   assert.equal(meta.schema, 1);
   assert.equal(meta.version, version); assert.equal(meta.commit, sha);
   assert.equal(meta.mode, mode); assert.equal(meta.platform, platform);
-  assert.ok(mode === 'dry-run' || platform === 'all', 'Both mandatory packages are required');
-  const expectedPlatforms = platform === 'all' ? ['macos', 'windows'] : [platform];
+  assert.ok(mode === 'dry-run' || platform === 'all', 'All mandatory packages are required');
+  assert.ok(['all', ...RELEASE_PLATFORMS].includes(platform));
+  const expectedPlatforms = platform === 'all' ? [...RELEASE_PLATFORMS].sort() : [platform];
   assert.deepEqual(meta.builds.map(b => b.platform).sort(), expectedPlatforms);
   const filenames = ['release-metadata.json', 'RELEASE-NOTES.md'];
   for (const build of meta.builds) {

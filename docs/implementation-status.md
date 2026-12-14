@@ -1,6 +1,30 @@
 # CopilotBYOKManager implementation status
 
-Updated 2026-12-07 for the Windows manager update flow. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+Updated 2026-12-14 for opt-in manager updates. The [specification §21](mvp-implementation-spec.md#21-final-acceptance) and [feature availability](feature-availability.md) describe the core release and extended milestone. Published versions and build metadata are on [Releases](https://github.com/Arcueid77/CopilotBYOKManager/releases).
+
+## 2026-12-14 · Automatic manager updates
+
+Scheduled checks and installation are independent preferences in the [manager update flow](architecture.md#manager-updates). The running Windows x64 installation can reuse the native one-shot setup plan after either kind of check. The shell defers installation while a draft, review or recovery is open.
+
+The local 0.5.0 build passed 413 Rust tests, 123 web tests, 30 release tests and 40 browser scenarios. Three isolated Windows launches against a loopback release fixture verified default-off behavior, restart persistence, overdue checks and rate-limit handling. The browser fixture simulated setup handoff and verification failure. Installing an upgrade and relaunching on a clean Windows installation remain open.
+
+## 2026-12-08 · Provider editor and deployment presets
+
+The provider editor offers eight bundled templates and a local request URL guide. Explicit model probes use the selected protocol with bounded output. A model's observed tool calling, vision or reasoning value can be copied into the editable draft or set by hand. [Provider editor](provider-model-discovery.md)
+
+On Providers, a deployment preset saves a set of providers, enabled model selections and concrete app instances in an optional v2 state field. Use the preset to review every provider and target in one plan. Any blocked target prevents publication. The native planner merges reviewed provider groups for shared files, journals all changes together and retains model subsets in ownership comparisons. Ordinary provider publication uses all enabled models. App publication from a preset allows new providers for that review only. An App provider with active background sync requires the preset's **all enabled models** selection. [Deployment presets](architecture.md#deployment-presets)
+
+About has encrypted configuration transfer for managed providers, optional opted-in API keys and portable presets. Package import defaults to keeping same-name local providers and presents a native, one-use conflict review. A compatible replacement can keep the local key. The new credential slot becomes active only when the state commit succeeds. [Transfer contract](configuration-transfer.md)
+
+Local verification covers incompatible URLs, explicit inference, compatible v2 state and last-good recovery, shared-file preset writes, App scope, stale plans, wrong bundle passphrases, tampering, same-name conflicts and failed import commits. The full version, release, documentation, web, formatting, test and strict Clippy checks passed on Rust 1.88.0 with 408 Rust, 115 web and 30 release tests. The isolated browser suite passed 39 scenarios, including Chinese and English, light and dark, and widths from 960 to 1440 pixels. The test data uses synthetic providers, temporary state and an in-memory credential store.
+
+## 2026-12-08 · Developer runtime targets
+
+CLI registries resolve public environment overrides and native-picked directories. Physical-resource ownership, preview fingerprints and recovery separate these instances. The pinned Windows CLI 1.0.101 exercised both override levels through a synthetic home and loopback provider. Apps groups WSL2 and registered container and SSH targets by environment. The host has no available WSL distro, so WSL filesystem operations and runtime client acceptance remain open. [Environment contract](developer-environments.md)
+
+Rider's official Windows, macOS and Linux descriptors use the shared Copilot plugin. Fixtures exercise Rider and IntelliJ sharing one BYOK write, changed plugin versions invalidating a review, and revocation checking ownership. Per-IDE visibility and requests require isolated runtime acceptance.
+
+Linux x64 has a Debian packaging job in the release workflow. Local release fixtures exercise the exact asset set, provenance and checksums, plus ELF architecture rejection. Secret Service observation distinguishes missing entries, locked entries, denied access and unavailable service without requesting passwords or unlocking the keyring. Linux package builds and live X11/Wayland and keyring acceptance need a Linux environment.
 
 ## 2026-12-07 · One-click manager updates
 
@@ -144,13 +168,13 @@ These are source/fixture tests. Browser/native UI automation, clean Windows/macO
 
 | Area | Implemented behavior | Current boundary |
 | --- | --- | --- |
-| Connections and models | Native CRUD, enablement, read-only catalog discovery/probe, checkbox-to-draft model selection saved with the form, preferred-model order, OS-held keys | Model-catalog lookup; disabling preserves published configuration |
+| Connections and models | Native CRUD, enablement, catalog discovery, provider templates, explicit inference and capability probes, model selection and OS-held keys | Probe results are limited to observed responses. Disabling preserves published configuration |
 | Deployment and recovery | Native one-shot expiring plans, live fingerprints, durable ownership, prepare-all writes, journals, compensation, conditional rollback, revoke-and-delete and detach | Changes after preview require a new review; ownership required outside confirmed CLI publication |
 | VS Code | Stable/Insiders/profile discovery; owned `chatLanguageModels.json` groups coexist with other suppliers | Select the model in the client; sign-in only focuses an existing Windows editor or gives manual instructions |
-| Copilot CLI | Confirmed merge of each provider and all enabled models into `providers.json`; independent durable claims, current multi-provider observations and scoped revoke; same-Connection owned legacy-route upgrade | Default path only; start a new session and select with `/model`; custom-root overrides unsupported; saved default unchanged |
-| JetBrains | Automatic dedicated shared BYOK projection for reviewed 1.19 distributions, with per-profile proofs and deduplicated writes | Unknown versions unsupported; per-IDE login, picker visibility and actual requests are separate acceptance steps |
-| Copilot app | Discovery/manual flow plus risk-confirmed, selected-provider SQLite auto-sync, model removal review, status/retry, separate revoke and recovery | Exact Windows x64 App 1.1.25/default-root/OpenAI-compatible contract; real picker/request acceptance open. Private usage/authentication extraction excluded |
-| Installation and updates | Pinned WinGet and official Copilot App download plans, detected versions, scoped cancellation, rediscovery and the About release check | Clean-machine package acceptance remains tracked below |
+| Copilot CLI | Confirmed merge of each provider and all enabled models into the selected registry; independent durable claims, current multi-provider observations and scoped revoke | Public overrides and native-picked roots have independent identities. Start a new session and select with `/model`. [Registry contract](copilot-cli-support.md) |
+| JetBrains | Automatic dedicated shared BYOK projection for qualified stable 1.13.0+ distributions, including Rider, with per-profile proofs and deduplicated writes | Per-IDE login, picker visibility and actual requests are separate acceptance steps |
+| Copilot App | Discovery/manual flow plus risk-confirmed, selected-provider SQLite auto-sync, model removal review, status/retry, separate revoke and recovery | Official Windows x64 builds with compatible provider/model JSON storage. Real picker and request acceptance remains open |
+| Installation and updates | Pinned WinGet and official Copilot App download plans, detected versions, scoped cancellation, rediscovery, scheduled manager checks and opt-in Windows x64 updates | Clean-machine package acceptance remains tracked below |
 | Accounts and GitHub authorization | Official client workflows, protocol-3 CLI identity follow-up, manual/verified distinction, separate OS-held GitHub authorization | No copying client credentials; actual runtime/Billing capability depends on the installed client and account |
 | Resources | Native MCP, Markdown-only Skills and Instructions authoring/publication/revoke on reviewed public paths | Named profiles, custom roots, local-command/secret-bearing MCP, app and JetBrains resource gaps remain manual |
 | Usage and pricing | Runtime quota/model observations; monthly personal Billing; opt-in CLI/shared-runtime and VS Code imports; decimal estimates and immutable prices | Missing semantics, cache writes, source coverage or Connection attribution remain unknown/partial |
@@ -164,6 +188,8 @@ Technical detail: [architecture](architecture.md), [hardening](hardening-handoff
 - The sidebar shows **Overview / Providers / Apps / About** in English and **总览 / 供应商 / 应用 / 关于** in Simplified Chinese.
 - **Overview** keeps the shared **Publish configuration** action in the header. Review takes priority in the summary and lists each provider, affected instance and reason from the current configuration comparison. **Review and update** opens that provider's review. The app status list, saved providers and latest per-target results remain visible. Recovery and its review action appear on all four pages.
 - **Providers** opens an editor drawer with the current protocol alongside the name, a model catalog action, a manual model entry and the model list. Checked catalog models join the draft. The draft retains original IDs, capabilities and enabled flags. Recommended model, bulk editing and advanced options remain available. The footer stays visible while the form scrolls.
+- **Deployment presets** on Providers saves and reviews provider, model and app instance selections. **Configuration transfer** on About exports and imports encrypted local bundles.
+- **About → Automatic updates** shows the last check and separate controls for six-hour checks and Windows x64 installation. A sidebar dot indicates an available update. **Update later** defers the pending automatic install.
 - **Apps** shows single instances directly. Multi-instance families expand into rows with the installed profile, current providers and configuration status. VS Code Stable and Insiders show a profile suffix. **Publish to all instances** is scoped to its family and **Publish to this instance** uses that row's selected provider. App setup guidance uses the selected provider. Installation, app details and publication history expand as needed.
 - **Dialogs** keep keyboard focus within the active dialog and return it to the opener when closed. Escape closes idle dialogs. Unsaved forms require a discard decision. Async responses belong to the originating dialog.
 - Installation: separate completed/current/queued component rows with phase, approximate byte progress and elapsed time. Active dialogs reject replacement/dismissal and repeated cancellation. Results retain completed components after cancellation. Live counters remain in memory, with no persistence schema migration. [Implementation and provenance](installer-support.md).

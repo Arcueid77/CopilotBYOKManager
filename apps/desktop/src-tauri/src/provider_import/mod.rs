@@ -147,7 +147,7 @@ async fn native<T: Send + 'static>(
 fn credential_view(mut connections: Vec<Connection>) -> Vec<Connection> {
     for connection in &mut connections {
         // An unavailable credential store is not evidence that the key is missing.
-        connection.has_secret = crate::secrets::observe(&connection.id).state
+        connection.has_secret = crate::secrets::observe_reference(&connection.secret_ref).state
             != crate::domain::CredentialState::Missing;
     }
     connections
@@ -161,14 +161,18 @@ pub(crate) async fn get_provider_import_availability(
 ) -> Result<scan::Availability, ImportError> {
     let state = state.inner().clone();
     native(move || {
-        let (connections, revision) = {
+        let (connections, revision, registries) = {
             let store = state.store()?;
             if store.recovery().is_some() || crate::deployment::recovery_required(store.path()) {
                 return Ok(scan::Availability::default());
             }
-            (store.connections().to_vec(), store.revision()?)
+            (
+                store.connections().to_vec(),
+                store.revision()?,
+                store.cli_registries().to_vec(),
+            )
         };
-        let availability = scan::availability(&credential_view(connections))?;
+        let availability = scan::availability(&credential_view(connections), &registries)?;
         let store = state.store()?;
         if store.recovery().is_some() || crate::deployment::recovery_required(store.path()) {
             return Ok(scan::Availability::default());
@@ -187,7 +191,13 @@ pub(crate) async fn preview_provider_import(
     target_ids: Option<Vec<String>>,
 ) -> Result<Preview, ImportError> {
     let state = state.inner().clone();
-    native(move || preview(&state, target_ids.as_deref(), scan::scan)).await
+    native(move || {
+        let registries = state.store()?.cli_registries().to_vec();
+        preview(&state, target_ids.as_deref(), |ids, existing, keys| {
+            scan::scan(ids, existing, keys, &registries)
+        })
+    })
+    .await
 }
 fn preview(
     state: &ManagedState,
@@ -215,12 +225,13 @@ pub(crate) async fn apply_provider_import(
 ) -> Result<Outcome, ImportError> {
     let state = state.inner().clone();
     native(move || {
+        let registries = state.store()?.cli_registries().to_vec();
         apply(
             &state,
             &plan_id,
             &selected_ids,
             include_api_keys == Some(true),
-            scan::scan,
+            |ids, existing, keys| scan::scan(ids, existing, keys, &registries),
         )
     })
     .await

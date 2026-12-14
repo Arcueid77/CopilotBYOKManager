@@ -1,8 +1,11 @@
-//! Explicit checks against the project's public releases.
+//! Manual and opt-in scheduled checks against the project's public releases.
 use crate::adapters::version::release_number;
 use crate::github_releases::{self, Asset, Release};
+use preferences::{Observation, Preferences};
 use serde::Serialize;
 use tauri::AppHandle;
+
+pub(crate) mod preferences;
 
 const REPOSITORY: &str = "Arcueid77/CopilotBYOKManager";
 const API: &str = "https://api.github.com/repos/Arcueid77/CopilotBYOKManager/releases?per_page=30";
@@ -14,7 +17,7 @@ const WINDOWS_SETUP: &str = "windows-x64-setup.exe";
 #[serde(rename_all = "camelCase")]
 pub(crate) enum UpdateError {
     Unavailable,
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    RateLimited,
     Busy,
     #[cfg(all(windows, target_arch = "x86_64"))]
     Changed,
@@ -46,40 +49,104 @@ mod windows;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub(crate) use windows::{cleanup_setup, UpdatePlans};
 
+static CHECK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[tauri::command]
-pub(crate) async fn check_manager_update(app: AppHandle) -> Result<UpdateCheck, UpdateError> {
+pub(crate) async fn check_manager_update(
+    app: AppHandle,
+    automatic: Option<bool>,
+) -> Result<Option<UpdateCheck>, UpdateError> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _check = CHECK.try_lock().map_err(|_| UpdateError::Busy)?;
+        let automatic = automatic.unwrap_or(false);
+        let path = preferences::path();
+        let settings = path
+            .as_deref()
+            .ok()
+            .and_then(|path| Preferences::load(path).ok());
+        let now = preferences::now();
         #[cfg(all(windows, target_arch = "x86_64"))]
         let state = app.state::<UpdatePlans>();
         #[cfg(all(windows, target_arch = "x86_64"))]
         let mut pending = state.lock()?;
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let _ = app;
+
+        if automatic {
+            let Some(prefs) = settings.as_ref().filter(|prefs| prefs.auto_check) else {
+                return Ok(None);
+            };
+            // A long edit can outlive the offer. With both switches still on,
+            // replace that expired plan by checking the public release again.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let renew = prefs.auto_install
+                && pending
+                    .as_ref()
+                    .is_some_and(|plan| plan.expired_upgrade(std::time::Instant::now()));
+            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            let renew = false;
+            if !prefs.due(now) && !renew {
+                return Ok(None);
+            }
+        }
+        if settings.as_ref().and_then(|p| p.retry_at(now)).is_some() {
+            return Err(UpdateError::RateLimited);
+        }
         #[cfg(all(windows, target_arch = "x86_64"))]
         {
             *pending = None;
         }
-        #[cfg(not(all(windows, target_arch = "x86_64")))]
-        let _ = app;
 
         let current = release_number(CURRENT).ok_or(UpdateError::Unavailable)?;
-        let releases = github_releases::read::<Vec<Release>>(API, 2 * 1024 * 1024)
-            .map_err(|_| UpdateError::Unavailable)?;
         let suffix = if cfg!(all(windows, target_arch = "x86_64")) {
             Some(WINDOWS_SETUP)
         } else if cfg!(target_os = "macos") {
             Some("macos-universal.dmg")
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some("linux-x64.deb")
         } else {
             None
         };
-        let newest = newer_release(&releases, current, suffix)?;
+        let mut retry_at = None;
+        let releases = github_releases::read_with_retry::<Vec<Release>>(API, 2 * 1024 * 1024);
+        let result = releases
+            .as_ref()
+            .map_err(|error| match error {
+                github_releases::ReadError::RateLimited(at) => {
+                    retry_at = Some(*at);
+                    UpdateError::RateLimited
+                }
+                github_releases::ReadError::Unavailable => UpdateError::Unavailable,
+            })
+            .and_then(|releases| newer_release(releases, current, suffix));
+        let available_version = result
+            .as_ref()
+            .ok()
+            .and_then(|release| release.map(|release| release.tag_name[1..].to_owned()));
+        let last = Observation {
+            at: preferences::now(),
+            running: CURRENT.into(),
+            available_version: available_version.clone(),
+            failed: result.is_err(),
+            retry_at,
+        };
+        let saved = path.and_then(|path| Preferences::edit(&path, |p| p.last = Some(last)));
+        // Manual checks remain usable when local preferences cannot be saved.
+        if automatic && !saved?.auto_check {
+            return Ok(None);
+        }
         #[cfg(all(windows, target_arch = "x86_64"))]
-        let offer = newest.and_then(|release| windows::offer(release, &mut pending));
+        let offer = result?.and_then(|release| windows::offer(release, &mut pending, automatic));
         #[cfg(not(all(windows, target_arch = "x86_64")))]
-        let offer = None;
-        Ok(UpdateCheck {
+        let offer = {
+            result?;
+            None
+        };
+        Ok(Some(UpdateCheck {
             current_version: CURRENT,
-            available_version: newest.map(|release| release.tag_name[1..].to_owned()),
+            available_version,
             offer,
-        })
+        }))
     })
     .await
     .map_err(|_| UpdateError::Unavailable)?
@@ -90,13 +157,25 @@ pub(crate) async fn apply_manager_update(
     app: AppHandle,
     plan_id: String,
 ) -> Result<(), UpdateError> {
+    apply(app, plan_id, false).await
+}
+
+#[tauri::command]
+pub(crate) async fn apply_automatic_manager_update(
+    app: AppHandle,
+    plan_id: String,
+) -> Result<(), UpdateError> {
+    apply(app, plan_id, true).await
+}
+
+async fn apply(app: AppHandle, plan_id: String, automatic: bool) -> Result<(), UpdateError> {
     #[cfg(all(windows, target_arch = "x86_64"))]
-    return tauri::async_runtime::spawn_blocking(move || windows::apply(&app, &plan_id))
+    return tauri::async_runtime::spawn_blocking(move || windows::apply(&app, &plan_id, automatic))
         .await
         .map_err(|_| UpdateError::Unavailable)?;
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
-        let _ = (app, plan_id);
+        let _ = (app, plan_id, automatic);
         Err(UpdateError::Unavailable)
     }
 }

@@ -3,12 +3,6 @@ use crate::error::AppResult;
 use crate::provider_import::repeats_private;
 use crate::provider_management::{Binding, Entry, FieldKind, Removal};
 use serde_json::Value;
-use std::path::PathBuf;
-
-pub(crate) fn path() -> AppResult<PathBuf> {
-    provider_registry::ensure_default_root()?;
-    provider_registry::path()
-}
 
 pub(crate) fn matches_binding(provider: &str, owner: &str, connection: &str) -> bool {
     provider_registry::provider_name(owner, connection).is_ok_and(|name| name == provider)

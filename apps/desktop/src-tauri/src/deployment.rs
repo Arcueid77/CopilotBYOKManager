@@ -7,8 +7,21 @@ use crate::{adapters, safe_io, transaction};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-pub fn recovery_resources() -> AppResult<Vec<transaction::Resource>> {
-    let mut resources = adapters::copilot_cli::observed_resources()?;
+pub fn recovery_resources(
+    registered: &[PathBuf],
+    environments: &[crate::target_registration::Environment],
+) -> AppResult<Vec<transaction::Resource>> {
+    let mut resources = adapters::copilot_cli::recovery_resources(registered);
+    let remote = adapters::wsl::discover()
+        .into_iter()
+        .chain(environments.iter().filter_map(|entry| entry.target().ok()));
+    for target in remote.filter(|target| target.supports_write) {
+        if let Some(file) = target.wsl_file() {
+            resources.push(transaction::Resource::WslFile(Box::new(file.clone())));
+        } else if let Ok(path) = adapters::copilot_cli::registry_for(&target) {
+            resources.push(transaction::Resource::File(path));
+        }
+    }
     // Recovery must work even after an IDE/plugin is removed; only the dedicated
     // native-owned BYOK path is allowed, never paths read from a journal.
     resources.extend(adapters::jetbrains::byok::observed_resources()?);
@@ -33,7 +46,7 @@ pub mod ownership;
 mod planner;
 pub(crate) mod projection;
 pub mod publication;
-pub use planner::{validate_plan, PlanContext, PlanStore, StoredPlan};
+pub use planner::{validate_plan, PlanContext, PlanStore, StoredPlan, PLAN_TTL};
 #[cfg(test)]
 mod ownership_tests;
 
@@ -120,8 +133,10 @@ pub(super) fn prepare_writes(
         ownership_after.retain(|proof| {
             if target.kind == ClientKind::CopilotCli {
                 return !(proof.target_kind == ClientKind::CopilotCli
-                    && proof.target_id == target.id
-                    && proof.connection_id == connection.id);
+                    && proof.connection_id == connection.id
+                    && (proof.resource_id == resource_id
+                        || (prepared.len() > 1
+                            && proof.resource_id == ownership::cli_resource_id())));
             }
             !(proof.resource_id == resource_id
                 && proof.connection_id == connection.id
@@ -138,6 +153,7 @@ pub(super) fn prepare_writes(
                 proof.structure_fingerprint = structure_fingerprint.clone();
                 proof.secret_revision = Some(connection.secret_revision);
                 proof.header_revision = Some(connection.header_revision);
+                proof.preset_model_ids.clear();
                 proof.deployed_at = deployed_at;
             }
             ownership_after.push(ownership::TargetOwnership {
@@ -150,6 +166,7 @@ pub(super) fn prepare_writes(
                 structure_fingerprint,
                 secret_revision: Some(connection.secret_revision),
                 header_revision: Some(connection.header_revision),
+                preset_model_ids: Vec::new(),
                 target_fingerprint: fingerprint_target_with_writes(target, Some(&prepared))?,
                 deployed_at,
             });
@@ -244,6 +261,7 @@ fn prepare_target(
         }
         ClientKind::CopilotCli => {
             let (writes, resource, projection) = adapters::copilot_cli::prepare_owned(
+                target,
                 connection,
                 secret,
                 &context.owner_id,
@@ -263,14 +281,25 @@ fn prepare_target(
         }
         ClientKind::JetBrainsCopilot => {
             // Native metadata must still match the reviewed schema/target.
-            adapters::jetbrains::ensure_writable(target)?;
-            let (write, projection) = adapters::jetbrains::byok::prepare_owned(
-                connection,
-                secret,
-                &context.owner_id,
-                &context.ownership,
-                revoke,
-            )?;
+            let (write, projection) = if let Some(file) = target.wsl_file() {
+                adapters::jetbrains::byok::prepare_resource(
+                    transaction::Resource::WslFile(Box::new(file.clone())),
+                    connection,
+                    secret,
+                    &context.owner_id,
+                    &context.ownership,
+                    revoke,
+                )?
+            } else {
+                adapters::jetbrains::ensure_writable(target)?;
+                adapters::jetbrains::byok::prepare_owned(
+                    connection,
+                    secret,
+                    &context.owner_id,
+                    &context.ownership,
+                    revoke,
+                )?
+            };
             let resource_id = ownership::resource_id(&write.resource);
             let change = adapters::jetbrains::byok::publication_change(
                 &write,
@@ -325,26 +354,38 @@ pub(super) fn fingerprint_target_with_writes(
         serde_json::to_vec(target)
             .map_err(|_| AppError::Config("Cannot fingerprint target".into()))?,
     );
-    if target.kind == ClientKind::CopilotCli && target.detected {
-        hash.update(adapters::copilot_cli::routing_fingerprint()?.as_bytes());
+    if target.kind == ClientKind::CopilotCli
+        && target.detected
+        && target.supports_write
+        && target.environment.is_none()
+    {
+        hash.update(adapters::copilot_cli::routing_fingerprint(target)?.as_bytes());
     }
-    if target.kind == ClientKind::JetBrainsCopilot {
+    if target.kind == ClientKind::JetBrainsCopilot && target.environment.is_none() {
         hash.update(adapters::jetbrains::target_fingerprint(target)?.as_bytes());
     }
-    let resources = match target.kind {
-        ClientKind::CopilotCli if target.detected => adapters::copilot_cli::observed_resources()?,
-        ClientKind::VsCodeCopilot if target.detected => vec![transaction::Resource::File(
-            safe_io::resource_path(Path::new(
-                target
-                    .path
-                    .as_deref()
-                    .ok_or_else(|| AppError::Config("Missing target path".into()))?,
-            ))?,
-        )],
-        ClientKind::JetBrainsCopilot if target.detected && target.supports_write => {
-            adapters::jetbrains::byok::observed_resources()?
+    let resources = if let Some(file) = target.wsl_file().filter(|_| target.supports_write) {
+        vec![transaction::Resource::WslFile(Box::new(file.clone()))]
+    } else {
+        match target.kind {
+            ClientKind::CopilotCli if target.detected && target.supports_write => {
+                adapters::copilot_cli::observed_resources(target)?
+            }
+            ClientKind::VsCodeCopilot if target.detected && target.environment.is_none() => {
+                vec![transaction::Resource::File(safe_io::resource_path(
+                    Path::new(
+                        target
+                            .path
+                            .as_deref()
+                            .ok_or_else(|| AppError::Config("Missing target path".into()))?,
+                    ),
+                )?)]
+            }
+            ClientKind::JetBrainsCopilot if target.detected && target.supports_write => {
+                adapters::jetbrains::byok::observed_resources()?
+            }
+            _ => Vec::new(),
         }
-        _ => Vec::new(),
     };
     for resource in resources {
         hash.update(resource.key().as_bytes());
@@ -421,6 +462,8 @@ pub(crate) mod tests {
 
     pub(crate) fn target(path: &Path) -> ClientTarget {
         ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "vscode:test".to_string(),
             kind: ClientKind::VsCodeCopilot,

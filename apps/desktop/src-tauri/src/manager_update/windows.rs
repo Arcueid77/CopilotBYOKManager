@@ -3,9 +3,10 @@ use crate::commands::ManagedState;
 use crate::github_releases::asset::StagedInstaller;
 use crate::installer::identity;
 use crate::safe_file;
+use crate::write_lock::WriteLock;
 use std::io::ErrorKind;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
@@ -38,6 +39,17 @@ pub(super) struct Plan {
     issued: Instant,
     package: WindowsPackage,
     target: InstallTarget,
+    scheduled: bool,
+}
+
+impl Plan {
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.issued) >= PLAN_TTL
+    }
+
+    pub(super) fn expired_upgrade(&self, now: Instant) -> bool {
+        matches!(self.target, InstallTarget::Existing { .. }) && self.expired(now)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,7 +107,27 @@ fn install_target(version: [u32; 3]) -> Option<InstallTarget> {
     }
 }
 
-pub(super) fn offer(release: &Release, pending: &mut Option<Plan>) -> Option<UpdateOffer> {
+fn matches_running(target: &InstallTarget, exe: &Path, version: [u32; 3]) -> bool {
+    matches!(target, InstallTarget::Existing { path, version: registered }
+        if path == exe && *registered == version)
+}
+
+pub(super) fn running_installation() -> bool {
+    #[cfg(feature = "local-e2e")]
+    if crate::test_support::active() {
+        return false;
+    }
+    let (Some(current), Ok(exe)) = (release_number(CURRENT), std::env::current_exe()) else {
+        return false;
+    };
+    install_target([u32::MAX; 3]).is_some_and(|target| matches_running(&target, &exe, current))
+}
+
+pub(super) fn offer(
+    release: &Release,
+    pending: &mut Option<Plan>,
+    scheduled: bool,
+) -> Option<UpdateOffer> {
     #[cfg(feature = "local-e2e")]
     if crate::test_support::active() {
         return None;
@@ -112,6 +144,7 @@ pub(super) fn offer(release: &Release, pending: &mut Option<Plan>) -> Option<Upd
         issued: Instant::now(),
         package,
         target,
+        scheduled,
     });
     Some(offer)
 }
@@ -119,7 +152,7 @@ pub(super) fn offer(release: &Release, pending: &mut Option<Plan>) -> Option<Upd
 fn take_plan(pending: &mut Option<Plan>, plan_id: &str, now: Instant) -> Result<Plan, UpdateError> {
     pending
         .take_if(|plan| plan.id == plan_id)
-        .filter(|plan| now.saturating_duration_since(plan.issued) < PLAN_TTL)
+        .filter(|plan| !plan.expired(now))
         .ok_or(UpdateError::Changed)
 }
 
@@ -139,7 +172,29 @@ struct ProgressEvent<'a> {
     progress: Progress,
 }
 
-pub(super) fn apply(app: &AppHandle, plan_id: &str) -> Result<(), UpdateError> {
+fn auto_allowed(settings: &Preferences, plan: &Plan, exe: &Path, current: [u32; 3]) -> bool {
+    settings.auto_install
+        && (!plan.scheduled || settings.auto_check)
+        && matches_running(&plan.target, exe, current)
+}
+
+fn authorize_automatic(state: &ManagedState, plan: &Plan) -> Result<WriteLock, UpdateError> {
+    let path = preferences::path()?;
+    let lease = WriteLock::acquire(&path).map_err(|_| UpdateError::Busy)?;
+    let settings = Preferences::load(&path)?;
+    let exe = std::env::current_exe().map_err(|_| UpdateError::Unavailable)?;
+    let current = release_number(CURRENT).ok_or(UpdateError::Unavailable)?;
+    if !auto_allowed(&settings, plan, &exe, current) {
+        return Err(UpdateError::Changed);
+    }
+    let store = state.store().map_err(|_| UpdateError::Busy)?;
+    if store.ensure_writable().is_err() || crate::deployment::recovery_required(store.path()) {
+        return Err(UpdateError::Busy);
+    }
+    Ok(lease)
+}
+
+pub(super) fn apply(app: &AppHandle, plan_id: &str, automatic: bool) -> Result<(), UpdateError> {
     #[cfg(feature = "local-e2e")]
     if crate::test_support::active() {
         return Err(UpdateError::Unavailable);
@@ -151,6 +206,10 @@ pub(super) fn apply(app: &AppHandle, plan_id: &str) -> Result<(), UpdateError> {
     // An update exits the manager. Keep configuration writes and installers
     // out of that handoff, including the background App sync worker.
     let _writes = app_state.writes.try_lock().map_err(|_| UpdateError::Busy)?;
+    if automatic {
+        // Release the file lock during network I/O so an opt-out can still win.
+        drop(authorize_automatic(&app_state, &plan)?);
+    }
     revalidate(&plan)?;
     let cancel = AtomicBool::new(false);
     let publish = |progress| {
@@ -183,6 +242,9 @@ pub(super) fn apply(app: &AppHandle, plan_id: &str) -> Result<(), UpdateError> {
         return Err(UpdateError::VerificationFailed);
     }
     revalidate(&plan)?;
+    let _lease = automatic
+        .then(|| authorize_automatic(&app_state, &plan))
+        .transpose()?;
     publish(Progress::Installing);
     launch(&staged, &plan.target)?;
     staged.hand_off();
@@ -274,6 +336,7 @@ mod tests {
                 url: asset_url("v0.5.0", "CopilotBYOKManager-v0.5.0-windows-x64-setup.exe"),
             },
             target: InstallTarget::New,
+            scheduled: false,
         });
         assert!(matches!(
             take_plan(&mut pending, "wrong", issued),
@@ -291,5 +354,49 @@ mod tests {
             Err(UpdateError::Changed)
         ));
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn automatic_updates_require_consent_and_the_exact_running_installation() {
+        let current = [0, 4, 2];
+        let path = PathBuf::from(r"C:\fixture\copilot-byok-manager.exe");
+        let mut plan = Plan {
+            id: "fixture".into(),
+            issued: Instant::now(),
+            package: WindowsPackage {
+                version: [0, 5, 0],
+                asset_id: 17,
+                size: 4096,
+                sha256: "a".repeat(64),
+                url: asset_url("v0.5.0", "CopilotBYOKManager-v0.5.0-windows-x64-setup.exe"),
+            },
+            target: InstallTarget::Existing {
+                path: path.clone(),
+                version: current,
+            },
+            scheduled: true,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::load(&root.path().join("fixture.json")).unwrap();
+        prefs.auto_check = true;
+        assert!(!auto_allowed(&prefs, &plan, &path, current));
+        prefs.auto_install = true;
+        assert!(auto_allowed(&prefs, &plan, &path, current));
+        assert!(!auto_allowed(
+            &prefs,
+            &plan,
+            Path::new("portable.exe"),
+            current
+        ));
+        assert!(!auto_allowed(&prefs, &plan, &path, [0, 4, 1]));
+        prefs.auto_check = false;
+        assert!(!auto_allowed(&prefs, &plan, &path, current));
+        plan.scheduled = false;
+        assert!(auto_allowed(&prefs, &plan, &path, current));
+        assert!(!plan.expired_upgrade(plan.issued));
+        assert!(plan.expired_upgrade(plan.issued + PLAN_TTL));
+        plan.target = InstallTarget::New;
+        assert!(!plan.expired_upgrade(plan.issued + PLAN_TTL));
+        assert!(!auto_allowed(&prefs, &plan, &path, current));
     }
 }

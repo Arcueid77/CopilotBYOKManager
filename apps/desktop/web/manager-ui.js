@@ -18,12 +18,21 @@
     return tr("仅更新本连接的供应商分组，保留其他来源；发布后在客户端的模型选择器中选用。");
   }
 
+  function credentialProblem(state) {
+    switch (state) {
+      case "locked": return tr("系统凭据库已锁定");
+      case "permissionDenied": return tr("系统凭据库拒绝访问");
+      case "unavailable": return tr("密钥存储不可用");
+      default: return "";
+    }
+  }
+
   function connectionCard(connection, snapshot, native, home = false) {
     const models = connection.models.filter(model => model.enabled);
     const enabled = connection.enabled !== false;
     const blocked = frozen(snapshot);
     const credential = snapshot.credentialStatuses?.[connection.id]?.state;
-    const keyStatus = credential === "unavailable" ? tr("密钥存储不可用") : connection.hasSecret ? tr("•••••• · 已保存") : tr("未保存密钥");
+    const keyStatus = credentialProblem(credential) || (connection.hasSecret ? tr("•••••• · 已保存") : tr("未保存密钥"));
     return `<article class="manager-connection ${enabled ? "" : "is-disabled"}" data-connection-id="${escape(connection.id)}">
       <header><div><h3>${escape(connection.name)}</h3><span class="manager-meta">${tr("{0} · {1} 个模型", escape(connection.protocol), models.length)}</span></div>
         ${home ? "" : `<div class="manager-publish-toggle"><span>${tr("允许发布")}</span><button type="button" class="manager-switch" role="switch" aria-checked="${enabled}" aria-label="${tr("允许发布 {0}", escape(connection.name))}" data-action="toggle-connection" data-id="${escape(connection.id)}" ${blocked ? "disabled" : ""}><span></span></button></div>`}</header>
@@ -153,5 +162,5 @@
       <section class="manager-section manager-surface"><h2 id="publication-result-title">${tr("最近一次发布")}</h2>${lastResult(snapshot, native)}</section></div>`;
   }
 
-  return { escape, policy, connectionCard, currentSources, sourceRows, pending, pendingUpdates, syncBadge, permissionNote, lastResult, retryTargets, publicationSteps, renderHome };
+  return { escape, policy, credentialProblem, connectionCard, currentSources, sourceRows, pending, pendingUpdates, syncBadge, permissionNote, lastResult, retryTargets, publicationSteps, renderHome };
 });

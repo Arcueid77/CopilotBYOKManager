@@ -49,7 +49,7 @@ export function recoverySource({ tag, ciRun, draftRun, draftId }, cli = githubCl
   assert.equal(draft.head_branch, tag);
   assert.equal(draft.conclusion, 'failure');
   const jobs = api(`actions/runs/${runId}/jobs`).jobs;
-  for (const name of ['validate', 'test (windows-latest)', 'test (macos-15)', 'build-windows', 'assemble-release']) {
+  for (const name of ['validate', 'test (windows-latest)', 'test (macos-15)', 'test (ubuntu-22.04)', 'build-windows', 'build-linux', 'assemble-release']) {
     assert.equal(jobs.find(job => job.name === name)?.conclusion, 'success');
   }
   assert.ok(jobs.some(job => ['build-macos', 'build-macos-adhoc'].includes(job.name) && job.conclusion === 'success'));

@@ -8,6 +8,7 @@ pub mod vscode;
 #[cfg(windows)]
 pub(crate) mod vscode_install;
 pub(crate) mod vscode_window;
+pub mod wsl;
 
 use crate::domain::{ClientKind, ClientStatus, ClientTarget, Connection, DeploymentPlan};
 use crate::error::{AppError, AppResult};
@@ -16,10 +17,16 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 pub fn discover_all() -> Vec<ClientTarget> {
+    discover_with_cli(&[])
+}
+
+pub(crate) fn discover_with_cli(registered: &[std::path::PathBuf]) -> Vec<ClientTarget> {
     let mut targets = Vec::new();
     match vscode::discover_targets() {
         Ok(mut discovered) => targets.append(&mut discovered),
         Err(error) => targets.push(ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "vscode:error".to_string(),
             kind: ClientKind::VsCodeCopilot,
@@ -32,7 +39,7 @@ pub fn discover_all() -> Vec<ClientTarget> {
             diagnostic: Some(error.to_string()),
         }),
     }
-    targets.push(copilot_cli::discover_target());
+    targets.extend(copilot_cli::discover_targets(registered));
     targets.push(github_app::discover_target());
     targets.extend(jetbrains::discover_targets());
     targets.sort_by(|left, right| {
@@ -109,7 +116,9 @@ fn preview_for_purpose(
             .find(|target| target.id == *target_id)
             .ok_or_else(|| AppError::InvalidInput(format!("Unknown client target: {target_id}")))?;
         let operation = match target.kind {
-            ClientKind::VsCodeCopilot => vscode::preview(connection, target),
+            ClientKind::VsCodeCopilot => {
+                vscode::preview(connection, target, purpose.is_revocation())
+            }
             ClientKind::CopilotCli => {
                 copilot_cli::preview(connection, target, purpose.is_revocation())
             }
@@ -257,6 +266,8 @@ mod tests {
     #[test]
     fn apply_to_target_rejects_undetected_targets() {
         let target = ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "copilot-cli:user-environment".to_string(),
             kind: ClientKind::CopilotCli,

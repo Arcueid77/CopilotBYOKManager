@@ -55,6 +55,7 @@ fn proof(writes: &[PreparedWrite]) -> TargetOwnership {
         structure_fingerprint: None,
         secret_revision: None,
         header_revision: None,
+        preset_model_ids: Vec::new(),
         target_fingerprint: "fixture-target".into(),
         deployed_at: chrono::Utc::now(),
     }

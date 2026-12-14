@@ -30,7 +30,7 @@ pub(crate) struct Issue {
 enum Source {
     VsCode(PathBuf),
     JetBrains(PathBuf),
-    Cli,
+    Cli(PathBuf),
     App,
 }
 impl Source {
@@ -38,7 +38,7 @@ impl Source {
         match self {
             Self::VsCode(path) => vscode::import_catalog(path, collect_keys),
             Self::JetBrains(path) => jetbrains::byok::import_catalog(path, collect_keys),
-            Self::Cli => copilot_cli::import_catalog(collect_keys),
+            Self::Cli(path) => copilot_cli::import_catalog(path, collect_keys),
             Self::App => github_app::sqlite::import::read(
                 &github_app::sqlite::target::review()?,
                 collect_keys,
@@ -56,9 +56,10 @@ pub(super) fn scan(
     ids: Option<&[String]>,
     existing: &[Connection],
     collect_keys: bool,
+    registries: &[PathBuf],
 ) -> AppResult<Scanned> {
     let mut candidates = catalog::Candidates::default();
-    let issues = read_catalogs(ids, collect_keys, |catalog, source_ids| {
+    let issues = read_catalogs(ids, collect_keys, registries, |catalog, source_ids| {
         candidates.include(catalog, source_ids)
     })?;
     Ok(Scanned {
@@ -74,8 +75,13 @@ pub(crate) struct Availability {
     batch: bool,
 }
 
-pub(super) fn availability(existing: &[Connection]) -> AppResult<Availability> {
-    compare_sources(existing, |visit| read_catalogs(None, false, visit))
+pub(super) fn availability(
+    existing: &[Connection],
+    registries: &[PathBuf],
+) -> AppResult<Availability> {
+    compare_sources(existing, |visit| {
+        read_catalogs(None, false, registries, visit)
+    })
 }
 
 type CatalogVisitor<'a> = dyn FnMut(Catalog, &[String]) -> AppResult<()> + 'a;
@@ -105,6 +111,7 @@ pub(super) fn compare_sources(
 fn read_catalogs(
     ids: Option<&[String]>,
     collect_keys: bool,
+    registries: &[PathBuf],
     mut visit: impl FnMut(Catalog, &[String]) -> AppResult<()>,
 ) -> AppResult<Vec<Issue>> {
     let input = ids.unwrap_or_default();
@@ -141,7 +148,7 @@ fn read_catalogs(
         targets.extend(jetbrains::discover_plugin_metadata());
     }
     if family("copilot-cli:") {
-        targets.push(copilot_cli::discover_target());
+        targets.extend(copilot_cli::discover_targets(registries));
     }
     if family("github-copilot-app:") {
         targets.push(github_app::discover_target());
@@ -189,7 +196,7 @@ fn read_catalogs(
     let mut file_budget = 64 * 1024 * 1024u64;
     for (source, (app, mut source_ids)) in sources {
         source_ids.sort();
-        if let Source::VsCode(path) | Source::JetBrains(path) = &source {
+        if let Source::VsCode(path) | Source::JetBrains(path) | Source::Cli(path) = &source {
             if let Ok(stat) = std::fs::symlink_metadata(path) {
                 if stat.len() > file_budget {
                     issues.push(Issue {
@@ -243,7 +250,7 @@ fn source_for(target: &ClientTarget) -> Option<Source> {
             jetbrains::byok::store_path().ok().map(Source::JetBrains)
         }
         ClientKind::JetBrainsCopilot => None,
-        ClientKind::CopilotCli => Some(Source::Cli),
+        ClientKind::CopilotCli => copilot_cli::registry_for(target).ok().map(Source::Cli),
         ClientKind::GithubCopilotApp => Some(Source::App),
     }
 }

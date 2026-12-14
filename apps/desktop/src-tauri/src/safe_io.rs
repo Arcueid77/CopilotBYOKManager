@@ -103,6 +103,24 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> AppResult<()> {
     write_with_permissions(path, bytes, None)
 }
 
+pub(crate) fn write_new_private(path: &Path, bytes: &[u8]) -> AppResult<()> {
+    write_using(path, bytes, None, install_new)
+}
+
+#[cfg(not(windows))]
+fn install_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, destination)?;
+    if fs::remove_file(source).is_err() {
+        log::warn!("Encrypted transfer was written; its staged file could not be removed");
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn install_new(source: &Path, destination: &Path) -> std::io::Result<()> {
+    move_file(source, destination, 0x8) // WRITE_THROUGH, without REPLACE_EXISTING
+}
+
 pub fn write_with_permissions(
     path: &Path,
     bytes: &[u8],
@@ -164,6 +182,11 @@ fn replace(source: &Path, destination: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn replace(source: &Path, destination: &Path) -> std::io::Result<()> {
+    move_file(source, destination, 0x1 | 0x8) // REPLACE_EXISTING | WRITE_THROUGH
+}
+
+#[cfg(windows)]
+fn move_file(source: &Path, destination: &Path, flags: u32) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {
@@ -179,8 +202,7 @@ fn replace(source: &Path, destination: &Path) -> std::io::Result<()> {
         .encode_wide()
         .chain(Some(0))
         .collect::<Vec<_>>();
-    // REPLACE_EXISTING | WRITE_THROUGH; never COPY_ALLOWED or unlink.
-    let result = unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0x1 | 0x8) };
+    let result = unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), flags) };
     if result == 0 {
         Err(std::io::Error::last_os_error())
     } else {

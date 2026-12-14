@@ -1,6 +1,6 @@
 [package]
 name = "copilot-byok-manager"
-version = "0.4.2"
+version = "0.5.0"
 description = "Local control plane for GitHub Copilot clients"
 authors = ["AvaloNero"]
 license.workspace = true
@@ -16,6 +16,8 @@ doctest = false
 tauri-build = { version = "2.4.0", features = [] }
 
 [dependencies]
+argon2 = { version = "=0.5.3", features = ["zeroize"] }
+base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5.0"
 json5 = "0.4"
@@ -26,18 +28,22 @@ zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2
 log = "0.4"
 # Bound values/SQL read from the external App database without a new runtime dependency.
 rusqlite = { version = "0.40.2", features = ["bundled", "limits"] }
+# The encrypted transfer envelope reuses the locked TLS crypto backend.
+ring = "=0.17.14"
 rust_decimal = "1.42.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["arbitrary_precision", "preserve_order"] }
 # Cryptographic state/plan fingerprints; already present in the locked dependency graph.
 sha2 = "0.10.9"
 tauri = { version = "2.8.2", features = [] }
+rfd = { version = "=0.16.0", default-features = false, features = ["gtk3"] }
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
 thiserror = "2.0"
 ureq = { version = "3.4.0", features = ["json"] }
 url = "2.5"
 uuid = { version = "1.11", features = ["v4", "serde"] }
+zeroize = "=1.9.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Native Windows tray; no frontend shell permission or extra plugin.
@@ -51,6 +57,10 @@ windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_U
 [target.'cfg(unix)'.dependencies]
 # flock/O_NOFOLLOW without raising the workspace Rust 1.88 minimum.
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Observe Secret Service lock state with SearchItems, without unlocking.
+dbus = "=0.9.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Already in the lockfile. Query Keychain attributes without decrypting the item.

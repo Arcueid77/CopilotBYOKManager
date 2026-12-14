@@ -17,7 +17,19 @@
 
   function name(client, { includeDefaultProfile = true } = {}) {
     if (!client) return "";
-    if (["copilot-cli", "github-copilot-app"].includes(client.kind)) return surfaceName(client.kind);
+    if (client.environment?.kind === "remoteSsh") return tr("{0} · {1}", surfaceName(client.kind), client.name);
+    if (client.environment?.kind === "devContainer") return tr("{0} · {1}", surfaceName(client.kind), client.name);
+    if (client.environment?.kind === "wsl2") {
+      const base = client.kind === "jetbrains-copilot" ? tr("{0} · {1}", surfaceName(client.kind), client.name) : surfaceName(client.kind);
+      return tr("{0} · {1}", base, client.environment.distribution);
+    }
+    if (client.kind === "copilot-cli") {
+      const base = surfaceName(client.kind);
+      if (!client.registryPath || client.id === "copilot-cli:user-environment") return base;
+      const parts = client.registryPath.split(/[\\/]/);
+      return tr("{0} · {1}", base, parts.slice(-2).join("/"));
+    }
+    if (client.kind === "github-copilot-app") return surfaceName(client.kind);
     if (client.kind === "jetbrains-copilot") {
       const base = surfaceName(client.kind);
       if (client.id === "jetbrains:local") return base;
@@ -33,6 +45,15 @@
     if (agents(client)) return tr("{0} · {1}", base, "Agents");
     const prefix = edition === "VS Code" ? "Visual Studio Code · " : "Visual Studio Code Insiders · ";
     return tr("{0} · {1}", base, client.name.startsWith(prefix) ? client.name.slice(prefix.length) : client.name);
+  }
+
+  function environmentLabel(client) {
+    switch (client.environment?.kind) {
+      case "wsl2": return "WSL2";
+      case "devContainer": return "Dev Container";
+      case "remoteSsh": return "Remote-SSH";
+      default: return tr("本机环境");
+    }
   }
 
   function visible(clients) {
@@ -163,7 +184,7 @@
   function blockerText(blocker) {
     switch (blocker) {
       case "missingProviderKey": return tr("缺少 API 密钥，请在供应商页保存后再发布。");
-      case "incompatibleEndpoint": return tr("供应商端点与 JetBrains 不兼容，请查看明细。");
+      case "incompatibleEndpoint": return tr("端点与此应用不兼容，请查看明细。");
       case "modelToolCallingRequired": return tr("有启用的模型不支持工具调用，停用后可发布。");
       case "clientRunning": return tr("退出 Copilot App 后重新核对。");
       case "unsafeClientPermissions": return tr("写入需要保护 App 数据库和日志。请核对文件权限和目录继承权限。");
@@ -190,5 +211,5 @@
     return Object.hasOwn(platforms, kind) ? surfaceName(kind) : tr("目标未知");
   }
 
-  return { name, surfaceName, visible, ordered, configuration, sources, sourceName, syncSource, needsReview, affectedTargets, syncLabel, configurationState, stateLabel, publicationTarget, blockerText, canFixProvider, publicationStatus, publicationName };
+  return { name, environmentLabel, surfaceName, visible, ordered, configuration, sources, sourceName, syncSource, needsReview, affectedTargets, syncLabel, configurationState, stateLabel, publicationTarget, blockerText, canFixProvider, publicationStatus, publicationName };
 });

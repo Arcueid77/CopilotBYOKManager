@@ -364,7 +364,7 @@ pub async fn preview_app_sync_revoke(
             .app_sync
             .approval(&connection, true)?
             .ok_or(AppError::PlanUnavailable)?;
-        let targets = super::targets(&state);
+        let targets = super::targets_with_cli(&state, store.cli_registries(), store.environments());
         let mut plan =
             crate::adapters::preview_revoke_resolved(&connection, &[TARGET_ID.into()], &targets)?;
         plan.purpose = DeploymentPurpose::RevokeApp;

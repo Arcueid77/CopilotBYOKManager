@@ -12,6 +12,12 @@ The 2026-10-13 form keeps name, endpoint, key and models visible; provider type,
 
 The parser version is `1`. Sanitized schema fixtures are in `apps/desktop/src-tauri/tests/fixtures/models/`. Unknown schemas, unsupported APIs and authentication failures remain explicit states. Discovered models start with unknown capabilities; existing configured capabilities are preserved.
 
+## Provider templates and request addresses
+
+New connections can start from OpenAI, Anthropic, Azure OpenAI, OpenRouter, DeepSeek, Ollama, vLLM or LiteLLM. **Use template** fills the draft from the bundled `provider-presets.json` catalog. The API key field must be empty to apply a template. The Azure example uses the unified `/openai/v1` base and an `api-key` placeholder. For older Azure deployments, the deployment name and `api-version` depend on the service. [Azure endpoint migration](https://learn.microsoft.com/en-us/azure/developer/ai/how-to/switching-endpoints) · [Anthropic API versioning](https://platform.claude.com/docs/en/api/versioning)
+
+**Request URL by app** evaluates the draft locally, with no provider call. VS Code follows its Custom Endpoint URL resolver. CLI 1.0.101 used the configured base plus `/chat/completions`, `/responses` or `/v1/messages` in loopback tests. CLI requires a base address when publishing, with the final `/v1` omitted for Messages. JetBrains uses its adapter's existing endpoint validation. It rejects query strings and rejects a Messages base whose version would be rewritten. The guide hides query values. [VS Code resolver](https://github.com/microsoft/vscode/blob/23b94fbe23629aac2378d692c7e7d6f698ac19fb/src/vs/platform/agentHost/common/customEndpointUrl.ts) · [JetBrains endpoint rules](jetbrains-support.md)
+
 ## Request and credential boundary
 
 Providers also exposes **Test model catalog / 测试模型目录** using the same saved-configuration-bound GET catalog command. It returns only a fixed status explanation in the card, not catalog entries or remote error text. Available means catalog access, Empty means a valid empty response, and Partial remains partial. It never saves or deploys. The preferred-model selector moves one enabled model to the front of the saved recommendation order without changing identities or capabilities. Catalog results remain unselected until explicitly checked.
@@ -29,3 +35,9 @@ Only one query can run at a time. Each query has a 15-second aggregate HTTP dead
 - Rust unit tests exercise URL/header validation, credential binding with a fake reader, parser fixtures, malformed/oversized data, case-insensitive deduplication, single-flight release, and real loopback HTTP authentication, pagination, redirects, empty/error/partial outcomes.
 - Web tests verify merge preservation, the 128-model limit, header parsing, stale/closed request results and redacted transport failures.
 - Historical native isolated case B27 executed the compiled WebView2 form, real Tauri IPC, Rust GET requests to a local HTTP fixture, selection, save, saved-key reuse, changed-destination rejection, provider errors and late-response invalidation using only synthetic keys and isolated state. The current suite has been updated for checkbox-to-draft saving, but native B00–B32 has not been rerun on these changes; current browser regression uses in-memory native responses.
+
+## Explicit model probe
+
+Open **Model capabilities** for a draft row, acknowledge possible charges and choose **Test model**. The distinct native command sends one bounded request to the selected Chat Completions, Responses or Messages endpoint. Save and Refresh have no inference action. The probe shares the catalog's single-flight guard, destination validation, same-configuration saved-key binding and 15-second deadline. The response cap is 512 KiB.
+
+Tool calling observes a fixed no-op tool request and executes no tool. Vision sends a generated color fixture without an external image URL. Reasoning requires a reasoning item or block in the response. An inconclusive result stays Unknown. Apply a conclusive observation or set a capability manually, then save the draft. Provider content and raw errors stay inside the native request, and endpoint edits discard older observations. [Chat Completions](https://developers.openai.com/api/reference/cli/resources/chat/subresources/completions/methods/create) · [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Messages](https://platform.claude.com/docs/en/api/http/messages)

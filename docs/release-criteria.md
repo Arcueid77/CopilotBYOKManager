@@ -1,6 +1,6 @@
-# CopilotBYOKManager v0.4 发布标准
+# CopilotBYOKManager v0.5 发布标准
 
-v0.4.2 候选版为 Windows x64 管理器安装版加入一键更新。后续版本见[路线图](../ROADMAP.md)。
+v0.5.0 覆盖供应商模板、模型探测、发布方案、加密迁移、开发环境适配与自动更新。发行包包括 Windows x64、macOS Universal 和 Linux x64 DEB。后续版本见[路线图](../ROADMAP.md)。
 
 更新：2026-11-02。维护者已授权按 `v0.2.0` 预发布推进版本统一、提交推送、双平台构建、Draft 核验和公开晋升。保留此前**可以不签名发布，发布说明无需注明签名和验收**的决定。界面保持总览、供应商、应用、关于四页核心配置版。自动检查、产物完整性、固定源码与安全约束继续执行；手工验收保留为质量跟踪，未执行项目不改成 PASS。已有 `v0.1.0` 标签和附件保持不变。
 
@@ -17,15 +17,15 @@ v0.4.2 候选版为 Windows x64 管理器安装版加入一键更新。后续版
 | 阶段 | 对外状态 | 准入条件 |
 | --- | --- | --- |
 | 开发 / dry-run | Actions 临时测试附件，不创建 Release | 版本、锁文件、源码检查、所选平台构建和附件校验通过 |
-| Draft `vX.Y.Z` | 私有发布草稿，不公开 | 固定 tag/SHA 的双平台自动检查、构建和产物验证通过；Mac 默认无需 Apple 凭据 |
+| Draft `vX.Y.Z` | 私有发布草稿，不公开 | 固定 tag/SHA 的 Windows、macOS、Linux 自动检查、构建和产物验证通过 |
 | 公开 v0.4 候选 | GitHub Pre-release，不设为 Latest | 自动检查通过，下载核验 Draft 原始文件，维护者已授权 publish，无未解决 P0/P1 |
 | 扩大推广 / 稳定承诺 | 独立维护者决定 | G8 完成；不是当前流水线自动执行的操作 |
 
 发布标签严格采用 `vX.Y.Z`，本次候选标签为 `v0.4.2`。候选状态由 GitHub Pre-release 表达。修复已公开版本时递增版本，并为新版生成附件。
 
-最小正式产物为 Windows x64 current-user NSIS Setup、macOS Universal DMG 和 `SHA256SUMS.txt`，另含源码/工具链元数据与发布说明；Windows standalone ZIP 可选。没有 Linux、Windows ARM64、MSI、商店发行或自动更新。
+正式产物包括 Windows x64 current-user NSIS Setup、macOS Universal DMG、Linux x64 DEB、`SHA256SUMS.txt`、源码及工具链元数据和发布说明。Windows standalone ZIP 可选。
 
-Windows 验收基线是 Windows 11 x64。macOS 最低版本设为 15.0，与官方 `macos-15` 构建/测试 runner 对齐；Intel 和 Apple Silicon 分别验收。
+Windows 验收基线是 Windows 11 x64。macOS 最低版本为 15.0，Intel 和 Apple Silicon 分别验收。Linux x64 以 Ubuntu 22.04 为构建基线，桌面验收检查 X11、Wayland、Secret Service 与正常退出。
 
 ## 2. 质量检查矩阵
 
@@ -72,7 +72,7 @@ git diff --check
 | JetBrains 固定插件版本 | 至少两个真实 IDE/profile 分别登录，关闭后发布，重开后选用和请求 | 固定版本表；共享文件只写一次，未勾选 IDE 可能可见；未知/禁用插件不写；保留其他供应商 |
 | Copilot App 实验性同步 / 手动流程 | 明确确认所选供应商与风险，关闭 App 后同步，重启选用并发起授权请求 | 精确 Windows x64 App 1.1.25；默认关闭；其他平台/版本手动。模型移除、暂停、冲突和撤销按[独立验收清单](copilot-app-sqlite-sync.md#acceptance-before-enabling-the-feature)验证，配置测试与真实请求分别记录 |
 
-JetBrains 目前只有已审核版本的适配实现，真实验收仍待完成；Rider 工作保持维护者此前的暂停决定。未恢复授权前不自行继续，不把它宣传成已验收支持。实际请求须另行明确供应商、模型和费用边界，仅用不含项目内容的短消息。
+JetBrains 已审核版本的源码适配包含 Rider，夹具核对共享写入、升级失效与撤销。真实验收分别记录 IDE 的模型可见性与请求结果。实际请求须另行明确供应商、模型和费用边界，仅用不含项目内容的短消息。
 
 ## 3. 安全、签名和产物要求
 
@@ -82,7 +82,7 @@ JetBrains 目前只有已审核版本的适配实现，真实验收仍待完成�
 - `standalone.zip` 是免安装版，不是完全便携版。状态、凭据和目标配置仍可能写入用户目录、OS 凭据库或客户端配置。
 - Windows x64 用户从「关于」主动发起更新，管理器校验发布资产后启动对应的 NSIS 安装程序。外部组件安装器继续执行发布者、哈希和架构检查。
 - 日志、截图、issue、附件不得含密钥、证书、令牌、原始会话、代码或私人路径。恢复/回滚文件可能敏感，不上传。Apple 凭据仅在受保护 job 使用临时 Keychain；见 [Secrets 手册（英文）](release-secrets.md)。
-- tag push 只进入 Draft；publish 必须固定已有 tag 和双平台正式附件，下载 Draft 重新验证后才公开为 Pre-release。公开版本不覆盖。
+- tag push 进入 Draft。publish 校验固定 tag 下的三平台正式附件并重新下载核验，再公开为 Pre-release。
 
 最小附件名、元数据、锁文件和操作方法见[发行工程](release-engineering.md)。用户入口为[英文手册](user-guide.md)和[中文手册](user-guide.zh-CN.md)。Actions 测试附件不是正式下载入口。
 

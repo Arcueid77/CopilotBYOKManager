@@ -33,12 +33,18 @@ const server = http.createServer((req, res) => {
     res.end('data: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"OK"},"finish_reason":null}]}\n\ndata: {"id":"fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\ndata: [DONE]\n\n');
   });
 });
-async function run(name, config, selected, expected) {
+async function run(name, config, selected, expected, override) {
   const home = path.join(root, name); fs.mkdirSync(home);
+  const userHome = path.join(home, 'user'); fs.mkdirSync(path.join(userHome, '.copilot'), { recursive: true });
+  fs.writeFileSync(path.join(userHome, '.copilot', 'providers.json'), '{"providers":{},"models":[]}');
   fs.writeFileSync(path.join(home, 'providers.json'), JSON.stringify(config));
   const env = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, TEMP: home, TMP: home,
-    USERPROFILE: home, HOME: home, APPDATA: home, LOCALAPPDATA: home,
+    USERPROFILE: userHome, HOME: userHome, APPDATA: home, LOCALAPPDATA: home,
     COPILOT_HOME: home, COPILOT_CACHE_HOME: home, COPILOT_OFFLINE: 'true', COPILOT_AUTO_UPDATE: 'false', DO_NOT_TRACK: '1', NO_COLOR: '1' };
+  if (override) {
+    env.COPILOT_PROVIDERS_CONFIG = path.join(home, 'override.json');
+    fs.writeFileSync(env.COPILOT_PROVIDERS_CONFIG, JSON.stringify(override));
+  }
   const offset = requests.length;
   const result = await new Promise((resolve, reject) => {
     const child = spawn(binary, ['--no-auto-update', '--model', selected, '--prompt', 'Reply OK', '--disable-builtin-mcps', '--no-custom-instructions', '--silent'], { env, cwd: home, windowsHide: true });
@@ -78,7 +84,9 @@ async function run(name, config, selected, expected) {
     await run('alpha-shared', config, 'alpha/shared-model', { model: 'alpha-wire', provider: 'alpha', key: true });
     await run('alpha-qualified', config, 'alpha/org/code:latest', { model: 'alpha-colon-wire', provider: 'alpha', key: true });
     await run('beta-shared', config, 'beta/shared-model', { model: 'beta-wire', provider: 'beta', key: true });
+    await run('explicit-override', { providers: {}, models: [] }, 'beta/shared-model',
+      { model: 'beta-wire', provider: 'beta', key: true }, config);
     await run('invalid-map', { providers: { alpha: provider('alpha') }, models: [] }, 'alpha/shared-model', null);
-    console.log(JSON.stringify({ status: 'passed', cli: version, sha256: digest, syntheticRequests: requests.length, cases: 4, output: root }));
+    console.log(JSON.stringify({ status: 'passed', cli: version, sha256: digest, syntheticRequests: requests.length, cases: 5, output: root }));
   } finally { server.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; server.close(); });

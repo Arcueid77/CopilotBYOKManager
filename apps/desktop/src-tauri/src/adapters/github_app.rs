@@ -16,6 +16,8 @@ pub fn discover_target() -> ClientTarget {
     let path = installation_path();
     let detected = path.is_some();
     ClientTarget {
+        environment: None,
+        registry_path: None,
         version: path.as_deref().and_then(observed_version),
         id: "github-copilot-app:local".to_string(),
         kind: ClientKind::GithubCopilotApp,

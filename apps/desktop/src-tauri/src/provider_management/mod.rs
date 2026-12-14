@@ -39,13 +39,16 @@ impl Document {
             .iter()
             .find(|target| target.id == id && target.detected && target.supports_write)
             .ok_or_else(unsupported)?;
+        if target.wsl_file().is_some() {
+            return Err(unsupported());
+        }
         let path = match target.kind {
             ClientKind::VsCodeCopilot => target
                 .path
                 .as_ref()
                 .map(PathBuf::from)
                 .ok_or_else(unsupported)?,
-            ClientKind::CopilotCli => copilot_cli::existing::path()?,
+            ClientKind::CopilotCli => copilot_cli::registry_for(target)?,
             ClientKind::JetBrainsCopilot => jetbrains::byok::store_path()?,
             ClientKind::GithubCopilotApp => return Err(unsupported()),
         };

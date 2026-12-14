@@ -1,6 +1,12 @@
 # JetBrains GitHub Copilot integration
 
-Automatic publication supports stable GitHub Copilot plugins from 1.13.0 with a compatible BYOK format. [Implementation status](implementation-status.md) tracks execution evidence and deferred Rider runtime testing.
+Automatic publication supports stable GitHub Copilot plugins from 1.13.0 with a compatible BYOK format, including Rider profiles. [Implementation status](implementation-status.md) tracks adapter and runtime evidence independently.
+
+### Rider descriptor and shared runtime
+
+Marketplace lists Rider for [1.13.0-251](https://plugins.jetbrains.com/api/updates/1103496) and the 1.21.1-261 distributions for [Windows x64](https://plugins.jetbrains.com/api/updates/1221870), [macOS x64](https://plugins.jetbrains.com/api/updates/1221872) and [Linux x64](https://plugins.jetbrains.com/api/updates/1221874). Bounded ZIP range inspection on 2026-12-08 found each descriptor in `github-copilot-intellij/lib/github-copilot-intellij-1.21.1-261-<platform>.jar`, with the same `com.github.copilot` ID and platform-qualified version. Rider uses those shared plugin distributions and the same dedicated XDG BYOK namespace. Its public config and plugin directories follow the [Rider directory contract](https://www.jetbrains.com/help/rider/Directories_Used_by_the_IDE_to_Store_Settings_Caches_Plugins_and_Logs.html).
+
+The Rider fixture covers all three desktop layouts and the IDE's disabled-plugin flag. IntelliJ IDEA and Rider exercise shared write deduplication, version-change plan invalidation and proof-bound revocation. Model visibility and real requests in Rider require isolated runtime acceptance.
 
 ## Automatic BYOK deployment
 

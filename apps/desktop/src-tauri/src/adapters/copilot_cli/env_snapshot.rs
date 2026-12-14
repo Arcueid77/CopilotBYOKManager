@@ -116,14 +116,8 @@ fn read_bounded(key: &winreg::RegKey, name: &str) -> AppResult<Option<RawValue>>
     Ok(Some(RawValue { value_type, bytes }))
 }
 
-#[cfg(windows)]
-pub(super) fn routing_overrides() -> AppResult<[bool; 2]> {
-    #[cfg(feature = "local-e2e")]
-    if crate::test_support::active() {
-        return routing_overrides_with(|name| {
-            crate::test_support::registry(name, None).map(|v| v.is_some())
-        });
-    }
+#[cfg(all(windows, not(test)))]
+pub(super) fn routing_values() -> AppResult<[Option<std::ffi::OsString>; 2]> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
     let mut keys = Vec::new();
     for (hive, path) in [
@@ -138,23 +132,66 @@ pub(super) fn routing_overrides() -> AppResult<[bool; 2]> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => {
                 return Err(AppError::Config(
-                    "Cannot inspect public routing override presence; environment is unknown"
-                        .into(),
+                    "Cannot inspect the public CLI routing variables".into(),
                 ))
             }
         }
     }
-    routing_overrides_with(|name| {
-        let mut present = false;
+    let mut values = [None, None];
+    for (slot, name) in values.iter_mut().zip(super::routing::VARIABLES) {
         for key in &keys {
-            present |= read_bounded(key, name)?.is_some();
+            if let Some(raw) = read_bounded(key, name)? {
+                *slot = Some(routing_text(&raw)?.into());
+                break;
+            }
         }
-        Ok(present)
-    })
+    }
+    Ok(values)
 }
 
-fn routing_overrides_with(mut read: impl FnMut(&str) -> AppResult<bool>) -> AppResult<[bool; 2]> {
-    Ok([read("COPILOT_HOME")?, read("COPILOT_PROVIDERS_CONFIG")?])
+#[cfg(any(all(windows, not(test)), test))]
+fn routing_text(value: &RawValue) -> AppResult<String> {
+    let invalid =
+        || AppError::Config("A public CLI routing variable has an unsupported value".into());
+    validate(value)?;
+    if value.bytes.len() > 4096 || value.bytes.len() % 2 != 0 {
+        return Err(invalid());
+    }
+    let units = value
+        .bytes
+        .chunks_exact(2)
+        .map(|part| u16::from_le_bytes([part[0], part[1]]))
+        .collect::<Vec<_>>();
+    let text =
+        String::from_utf16(units.strip_suffix(&[0]).unwrap_or(&units)).map_err(|_| invalid())?;
+    if text.chars().any(char::is_control) {
+        return Err(invalid());
+    }
+    if value.value_type == 2 && text.contains('%') {
+        for (prefix, base) in [
+            ("%USERPROFILE%", crate::platform::home_dir()),
+            ("%APPDATA%", crate::platform::config_dir()),
+            ("%LOCALAPPDATA%", dirs::data_local_dir()),
+        ] {
+            if text
+                .get(..prefix.len())
+                .is_some_and(|part| part.eq_ignore_ascii_case(prefix))
+            {
+                let rest = &text[prefix.len()..];
+                if rest.contains('%') || (!rest.is_empty() && !rest.starts_with(['\\', '/'])) {
+                    break;
+                }
+                return Ok(format!(
+                    "{}{rest}",
+                    base.as_ref()
+                        .and_then(|path| path.to_str())
+                        .ok_or_else(invalid)?
+                ));
+            }
+        }
+        return Err(invalid());
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -162,20 +199,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_public_override_presence_is_not_limited_to_inherited_process_environment() {
+    fn public_routing_registry_values_reject_invalid_types_and_secret_expansion() {
+        let raw = |value_type, text: &str| RawValue {
+            value_type,
+            bytes: text
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
         assert_eq!(
-            routing_overrides_with(|_| Ok(false)).unwrap(),
-            [false, false]
+            routing_text(&raw(1, "C:/fixture/providers.json")).unwrap(),
+            "C:/fixture/providers.json"
         );
-        assert_eq!(
-            routing_overrides_with(|name| Ok(name == "COPILOT_HOME")).unwrap(),
-            [true, false]
-        );
-        assert_eq!(
-            routing_overrides_with(|name| Ok(name == "COPILOT_PROVIDERS_CONFIG")).unwrap(),
-            [false, true]
-        );
-        assert!(routing_overrides_with(|_| Err(AppError::Busy)).is_err());
+        assert!(routing_text(&raw(4, "not-text")).is_err());
+        assert!(routing_text(&raw(2, "%GH_TOKEN%/providers.json")).is_err());
+        assert!(routing_text(&raw(1, "unsafe\0value")).is_err());
     }
 
     #[test]

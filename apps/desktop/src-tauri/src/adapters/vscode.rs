@@ -126,6 +126,8 @@ pub fn discover_targets() -> AppResult<Vec<ClientTarget>> {
 
     if targets.is_empty() {
         targets.push(ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "vscode:not-installed".to_string(),
             kind: ClientKind::VsCodeCopilot,
@@ -143,8 +145,17 @@ pub fn discover_targets() -> AppResult<Vec<ClientTarget>> {
     Ok(targets)
 }
 
-pub fn preview(connection: &Connection, target: &ClientTarget) -> DeploymentOperation {
+pub fn preview(
+    connection: &Connection,
+    target: &ClientTarget,
+    revoke: bool,
+) -> DeploymentOperation {
     let model_count = connection.enabled_models().count();
+    let mismatch = !revoke
+        && crate::provider_templates::vscode_protocol_mismatch(
+            &connection.base_url,
+            connection.protocol,
+        );
     let changes = if model_count == 0 {
         vec![
             "Remove the Custom Endpoint group owned by this CopilotBYOKManager connection"
@@ -166,14 +177,18 @@ pub fn preview(connection: &Connection, target: &ClientTarget) -> DeploymentOper
         target_id: target.id.clone(),
         target_kind: ClientKind::VsCodeCopilot,
         title: format!("Deploy {} to {}", connection.name, target.name),
-        description: target
-            .path
-            .as_deref()
-            .map(|path| format!("Update {path}"))
-            .unwrap_or_else(|| "VS Code is not available".to_string()),
+        description: if mismatch {
+            "The explicit inference path does not match the selected protocol".into()
+        } else {
+            target
+                .path
+                .as_deref()
+                .map(|path| format!("Update {path}"))
+                .unwrap_or_else(|| "VS Code is not available".to_string())
+        },
         changes,
-        supported: target.detected && target.supports_write,
-        blocker: None,
+        supported: target.detected && target.supports_write && !mismatch,
+        blocker: mismatch.then_some(crate::domain::DeploymentBlocker::IncompatibleEndpoint),
         diff: None,
         overwrite_required: false,
         requires_restart: false,
@@ -524,6 +539,10 @@ fn default_user_roots() -> Vec<(Edition, PathBuf)> {
     let Some(config_dir) = crate::platform::config_dir() else {
         return Vec::new();
     };
+    user_roots_at(&config_dir)
+}
+
+fn user_roots_at(config_dir: &Path) -> Vec<(Edition, PathBuf)> {
     vec![
         (Edition::Stable, config_dir.join("Code").join("User")),
         (
@@ -531,6 +550,16 @@ fn default_user_roots() -> Vec<(Edition, PathBuf)> {
             config_dir.join("Code - Insiders").join("User"),
         ),
     ]
+}
+
+#[cfg(test)]
+#[test]
+fn stable_and_insiders_resolve_under_the_selected_xdg_config_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let xdg = dir.path().join("xdg-config");
+    let roots = user_roots_at(&xdg);
+    assert_eq!(roots[0].1, xdg.join("Code/User"));
+    assert_eq!(roots[1].1, xdg.join("Code - Insiders/User"));
 }
 
 fn make_target(
@@ -563,6 +592,8 @@ fn make_target(
         "Default profile language-model catalog".to_string()
     };
     ClientTarget {
+        environment: None,
+        registry_path: None,
         version: None,
         id,
         kind: ClientKind::VsCodeCopilot,
@@ -645,6 +676,40 @@ fn parse_groups(path: &Path, bytes: &[u8]) -> AppResult<Vec<Value>> {
             path.display()
         ))),
     }
+}
+
+pub(crate) fn merge_preset_projection(
+    path: &Path,
+    accumulated: Option<&[u8]>,
+    reviewed: Option<&[u8]>,
+    owner: &str,
+    connection_id: &str,
+) -> AppResult<Vec<u8>> {
+    let owns = |group: &Value| {
+        is_owned_group(group, connection_id) && group[OWNER_ID_FIELD].as_str() == Some(owner)
+    };
+    let mut groups = parse_groups(path, accumulated.unwrap_or_default())?;
+    let group = parse_groups(path, reviewed.unwrap_or_default())?
+        .into_iter()
+        .find(owns);
+    let index = groups.iter().position(owns);
+    match (index, group) {
+        (Some(index), Some(group)) => groups[index] = group,
+        (Some(index), None) => {
+            groups.remove(index);
+        }
+        (None, Some(group)) => groups.push(group),
+        (None, None) => (),
+    }
+    let mut bytes = serde_json::to_vec_pretty(&groups)
+        .map_err(|_| AppError::Config("Cannot render VS Code model configuration".into()))?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(AppError::InvalidInput(
+            "VS Code model configuration exceeds its size limit".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 fn is_owned_group(value: &Value, connection_id: &str) -> bool {
@@ -810,6 +875,8 @@ mod tests {
 
     fn target_for(path: &Path) -> ClientTarget {
         ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "vscode:stable:default".to_string(),
             kind: ClientKind::VsCodeCopilot,

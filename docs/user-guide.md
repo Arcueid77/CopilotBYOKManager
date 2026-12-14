@@ -104,7 +104,13 @@ Open **Apps (应用)** to view detected apps, profiles and known versions. Expan
 
 The installation window shows each component separately, including its stage, approximate downloaded amount, percentage when available, and elapsed time. Unknown download sizes use an indeterminate bar. **Cancel installation** stops the remaining work and keeps completed components visible. A newly installed Copilot CLI is detected without restarting the manager; **Detect again** also checks the current Windows search paths.
 
-Choose **About → Check for updates**. On Windows x64, **Update now** downloads and verifies the official setup before installing and reopening the manager. From a standalone build, **Install the new version** can install the Windows edition for the current user. To keep using the standalone ZIP, choose **View release downloads**. On macOS, replace the manager in Applications with the copy from the new DMG. The updated manager uses the same per-user settings and credential store.
+Open **About → Automatic updates**. Both switches start off and work independently.
+
+- **Check automatically** checks public GitHub releases, including pre-releases, every six hours while the manager runs. It catches up at startup if a check is due. A dot beside **About** indicates a newer version.
+- On an installed Windows x64 copy, **Install automatically** applies to manual and scheduled checks. The manager waits for editing, deployment and recovery to finish. Choose **Update later** during the 15-second notice to postpone this update. After verification, setup installs the new version and reopens the manager.
+- For notifications only, enable **Check automatically** on its own. To update manually, choose **Check for updates → Update now**. If GitHub limits requests, About shows when to retry.
+
+From a standalone build, **Install the new version** installs the current-user Windows edition. To keep using the ZIP or to update on macOS or Linux, choose **View release downloads** and download the appropriate package. Your settings and credential store stay in place.
 
 - Expand **Sign-in and account checks (optional) / 登录与账号检查（可选）** and follow the official sign-in steps in each client. The manager never copies one client's sign-in credentials to another.
 
@@ -256,6 +262,12 @@ Add another connection under **Providers (供应商)**, then publish it to the c
 - **Copilot App:** synchronized providers can be selected inside App; use manual setup for other providers.
 
 Select the active model in each client's model picker.
+
+### Save a deployment preset and move configuration
+
+In the current development build, **Providers → Deployment presets** saves a set of providers, optional enabled model subsets, and app instances. Select **Apply preset**, check changes by provider and instance, and confirm. Resolve any blocked target before applying the preset.
+
+For another computer, use **About → Configuration transfer → Export bundle**. Choose providers, select individual keys if needed, and enter a passphrase. On the destination computer, use **Import bundle**. Review additions and name conflicts, confirm your selections, and select local app instances in imported presets before publishing. [Bundle contents and key handling](configuration-transfer.md)
 
 ### Disable, stop managing, or revoke: which should you choose?
 

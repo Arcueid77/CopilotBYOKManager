@@ -570,12 +570,46 @@ impl Drop for Activity {
 }
 
 pub fn targets(state: &ManagedState) -> Vec<ClientTarget> {
+    let (registries, environments) = state
+        .store()
+        .map(|store| {
+            (
+                store.cli_registries().to_vec(),
+                store.environments().to_vec(),
+            )
+        })
+        .unwrap_or_default();
+    targets_with_cli(state, &registries, &environments)
+}
+
+pub(crate) fn targets_with_cli(
+    state: &ManagedState,
+    registries: &[std::path::PathBuf],
+    environments: &[crate::target_registration::Environment],
+) -> Vec<ClientTarget> {
     #[cfg(test)]
     if let Some(mut targets) = state.test_targets.clone() {
         state.app_sync.decorate(&mut targets);
         return targets;
     }
-    let mut targets = crate::adapters::discover_all();
+    let mut targets = crate::adapters::discover_with_cli(registries);
+    targets.extend(crate::adapters::wsl::discover());
+    targets.extend(environments.iter().filter_map(|entry| entry.target().ok()));
+    let mut seen = std::collections::BTreeSet::new();
+    targets.retain(|target| {
+        if target.kind != ClientKind::CopilotCli || !target.supports_write {
+            return true;
+        }
+        let key = target
+            .wsl_file()
+            .map(crate::adapters::wsl::WslFile::key)
+            .or_else(|| {
+                crate::adapters::copilot_cli::registry_for(target)
+                    .ok()
+                    .map(|path| crate::transaction::Resource::File(path).key())
+            });
+        key.is_none_or(|key| seen.insert(key))
+    });
     state.app_sync.decorate(&mut targets);
     targets
 }

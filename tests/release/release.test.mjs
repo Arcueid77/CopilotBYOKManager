@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkReleaseVersion, ROOT } from '../../scripts/check-release-version.mjs';
-import { APPLE_SECRET_NAMES, assetNames, releaseRequest, requireAppleCredentials } from '../../scripts/release-policy.mjs';
-import { assembleRelease, assertWindowsGuiApplication, fileDigest, peArchitecture, verifyReleaseDirectory } from '../../scripts/release-artifacts.mjs';
+import { APPLE_SECRET_NAMES, RELEASE_PLATFORMS, assetNames, releaseRequest, requireAppleCredentials } from '../../scripts/release-policy.mjs';
+import { assembleRelease, assertLinuxExecutable, assertWindowsGuiApplication, fileDigest, peArchitecture, verifyReleaseDirectory } from '../../scripts/release-artifacts.mjs';
 import { findRelease, findCreatedRelease, publishRelease } from '../../scripts/publish-release.mjs';
 import { recoverySource } from '../../scripts/recover-release.mjs';
 import Ajv from 'ajv';
@@ -22,14 +22,14 @@ function temporary(t) {
 }
 function fixture(t, mode = 'draft', platform = 'all') {
   const root = temporary(t), input = path.join(root, 'input'), output = path.join(root, 'output');
-  for (const target of platform === 'all' ? ['windows', 'macos'] : [platform]) {
+  for (const target of platform === 'all' ? RELEASE_PLATFORMS : [platform]) {
     const directory = path.join(input, target); mkdirSync(directory, { recursive: true });
     const file = path.join(directory, assetNames(version, mode === 'dry-run')[target]);
     writeFileSync(file, `SYNTHETIC ${target} test bytes, NOT an executable or disk image`);
     writeFileSync(path.join(directory, 'platform.json'), JSON.stringify({ schema: 1, version, commit: sha, sourceDirty: false, mode,
-      platform: target, architecture: target === 'windows' ? 'x64' : 'x86_64+arm64',
-      signature: target === 'windows' ? 'unsigned' : mode === 'dry-run' ? 'ad-hoc' : 'developer-id',
-      notarization: target === 'windows' ? 'not-applicable' : mode === 'dry-run' ? 'not-notarized' : 'stapled',
+      platform: target, architecture: { windows: 'x64', macos: 'x86_64+arm64', linux: 'x86_64' }[target],
+      signature: target !== 'macos' ? 'unsigned' : mode === 'dry-run' ? 'ad-hoc' : 'developer-id',
+      notarization: target !== 'macos' ? 'not-applicable' : mode === 'dry-run' ? 'not-notarized' : 'stapled',
       product: 'CopilotBYOKManager', identifier: 'io.github.avalonero.copilotbyokmanager', executable: 'copilot-byok-manager', files: [fileDigest(file)] }));
   }
   const config = { input, output, version, sha, mode, platform, notesTemplate: path.join(ROOT, 'docs/release-notes-template.md') };
@@ -39,6 +39,25 @@ function editPlatform(config, target, edit) {
   const file = path.join(config.input, target, 'platform.json');
   const value = JSON.parse(readFileSync(file, 'utf8')); edit(value); writeFileSync(file, JSON.stringify(value));
 }
+
+test('Linux release assets require a verified x64 ELF and exact Debian artifact set', t => {
+  const config = fixture(t, 'dry-run', 'linux');
+  const file = path.join(config.root, 'desktop');
+  const header = Buffer.alloc(64);
+  header.writeUInt32BE(0x7f454c46);
+  header[4] = 2; header[5] = 1;
+  header.writeUInt16LE(62, 18);
+  writeFileSync(file, header);
+  assert.doesNotThrow(() => assertLinuxExecutable(file));
+  header.writeUInt16LE(183, 18);
+  writeFileSync(file, header);
+  assert.throws(() => assertLinuxExecutable(file), /x86-64/);
+  assembleRelease(config);
+  assert.ok(verifyReleaseDirectory(config.output, config).includes(assetNames(version).linux));
+  const incomplete = fixture(t);
+  rmSync(path.join(incomplete.input, 'linux', assetNames(version).linux));
+  assert.throws(() => assembleRelease(incomplete));
+});
 
 test('all shipped version sources agree with the exact release tag', () => {
   const shipped = checkReleaseVersion(ROOT).version;
@@ -98,7 +117,7 @@ test('release policy rejects PRs, forks, branch publication, partial formal sets
     { requestedRef: '--upload-pack=evil' }, { requestedRef: 'main\n$(echo injection)' },
     { requestedRef: 'refs/pull/1/head' }, { requestedRef: 'v0.1.0:main' },
     { requestedRef: 'v0.1.0\n' }, { requestedRef: 'a'.repeat(40) + '\n' },
-    { mode: 'other' }, { platform: 'linux' }, { macosSigning: 'unknown' },
+    { mode: 'other' }, { platform: 'other' }, { macosSigning: 'unknown' },
     { mode: 'dry-run', macosSigning: 'developer-id' },
   ]) assert.throws(() => releaseRequest({ ...base, ...override }));
 });
@@ -131,11 +150,11 @@ test('default Mac packaging needs no secrets; Developer ID builds are explicitly
   assert.doesNotMatch(publication, /^\s+environment:|secrets\./m);
   assert.match(publication, /needs\.validate\.outputs\.mode == 'publish' && needs\.assemble-release\.result == 'skipped'/);
   assert.match(publication, /needs\.test\.result == 'success'/);
-  for (const build of ['build-windows', 'build-macos-adhoc', 'build-macos']) {
+  for (const build of ['build-windows', 'build-macos-adhoc', 'build-macos', 'build-linux']) {
     assert.match(job(build), /needs\.validate\.outputs\.mode != 'publish'/);
   }
   const assembly = job('assemble-release');
-  assert.match(assembly, /needs: \[validate, test, build-windows, build-macos-adhoc, build-macos\]/);
+  assert.match(assembly, /needs: \[validate, test, build-windows, build-macos-adhoc, build-macos, build-linux\]/);
   assert.match(assembly, /needs\.build-macos-adhoc\.result == 'success' \|\| needs\.build-macos-adhoc\.result == 'skipped'/);
 });
 
@@ -286,7 +305,8 @@ test('Windows release entry point and both build paths enforce the GUI subsystem
 
 test('formal assembly produces complete checksums and bound source metadata', t => {
   const config = fixture(t); assembleRelease(config);
-  assert.equal(verifyReleaseDirectory(config.output, config).length, 5);
+  assert.equal(verifyReleaseDirectory(config.output, config).length, 6);
+  assert.ok(verifyReleaseDirectory(config.output, config).includes(assetNames(version).linux));
   const notes = readFileSync(path.join(config.output, 'RELEASE-NOTES.md'), 'utf8');
   assert.match(notes, /Copilot Chat/);
   assert.doesNotMatch(notes, /\b(?:un)?signed\b|\bnotarized\b|\bacceptance\b|签名|验收/i);
@@ -383,7 +403,7 @@ test('Draft recovery binds the failed upload, successful platform jobs and the s
     'actions/runs/11': { ...run, id: 11, head_branch: 'main', path: '.github/workflows/ci.yml', conclusion: 'success' },
     'actions/runs/11/jobs': jobs('checks (ubuntu-latest)', 'checks (windows-latest)', 'checks (macos-latest)'),
     'actions/runs/22': { ...run, id: 22, head_branch: tag, path: '.github/workflows/release.yml', conclusion: 'failure' },
-    'actions/runs/22/jobs': jobs('validate', 'test (windows-latest)', 'test (macos-15)', 'build-windows', 'build-macos-adhoc', 'assemble-release', 'publish-release'),
+    'actions/runs/22/jobs': jobs('validate', 'test (windows-latest)', 'test (macos-15)', 'test (ubuntu-22.04)', 'build-windows', 'build-linux', 'build-macos-adhoc', 'assemble-release', 'publish-release'),
     'actions/runs/22/artifacts': { artifacts: [{ name: artifactName, expired: false, digest: `sha256:${'b'.repeat(64)}` }] },
     'releases/42': { id: 42, tag_name: tag, target_commitish: sha, draft: true, prerelease: true },
     graphql: { data: { repository: { release: { databaseId: 42, isDraft: true } } } },

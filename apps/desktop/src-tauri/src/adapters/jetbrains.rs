@@ -117,6 +117,8 @@ fn observe() -> Vec<Observation> {
 fn placeholder(status: ClientStatus, detail: &str) -> Observation {
     Observation {
         target: ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "jetbrains:local".into(),
             kind: ClientKind::JetBrainsCopilot,
@@ -159,6 +161,8 @@ fn discover_at(config: &Path, plugins: &Path) -> AppResult<Vec<Observation>> {
             digest_bytes(path.to_string_lossy().as_bytes())
         );
         let mut target = ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id, kind: ClientKind::JetBrainsCopilot, name: format!("{label} · Copilot"),
             detail: "Standard IDE profile found; GitHub Copilot plugin is missing. Install it from Settings > Plugins > Marketplace, then restart if requested.".into(),

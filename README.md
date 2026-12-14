@@ -23,7 +23,7 @@
   Community: <a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.4.2** adds one-click updates for the installed Windows x64 edition. Install this release once, then use **About → Check for updates → Update now** for future releases. [Download for Windows or macOS](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.2).
+> **v0.5.0** adds provider templates, model tests, deployment presets, encrypted configuration transfer and automatic updates. [Download for Windows, macOS or Linux](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.5.0).
 
 ![Overview — interface example with simulated data](docs/images/overview-en.png)
 
@@ -67,6 +67,7 @@ Choose a package from [Releases](https://github.com/Arcueid77/CopilotBYOKManager
 | Windows 11 x64 | `CopilotBYOKManager-vX.Y.Z-windows-x64-setup.exe` | Run Setup; installs for the current user |
 | Windows 11 x64 | `CopilotBYOKManager-vX.Y.Z-windows-x64-standalone.zip` | Extract and run; WebView2 required |
 | macOS 15+, Intel / Apple Silicon | `CopilotBYOKManager-vX.Y.Z-macos-universal.dmg` | Drag the app to Applications |
+| Linux x64, Ubuntu 22.04 build baseline | `CopilotBYOKManager-vX.Y.Z-linux-x64.deb` | Open the downloaded DEB with your package installer |
 
 Windows Setup downloads WebView2 when needed.
 
@@ -101,6 +102,10 @@ Requests may incur charges. See the [English user guide](docs/user-guide.md) or 
 | Local credentials and bilingual UI | OS-held master keys; English / 简体中文; Light / Dark / System |
 
 **Overview · Providers · Apps · About.** [Window and appearance behavior](docs/user-guide.md#current-pages) includes the Windows tray preference.
+
+Use a provider template, check the request URL and test a model before saving a deployment preset. **About → Configuration transfer** migrates providers and optional API keys and presets with a passphrase-protected local bundle. [Migration guide](docs/configuration-transfer.md)
+
+**About → Automatic updates** lets you check for new versions every six hours while the manager runs. On Windows x64, the installed edition can also update and restart when idle.
 
 <a id="security"></a>
 

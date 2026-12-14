@@ -99,6 +99,51 @@ fn reviewed_modular_120_windows_distribution_is_writable_without_loading_modules
 }
 
 #[test]
+fn rider_uses_the_reviewed_descriptor_across_desktop_layouts() {
+    let fixture = include_str!("fixtures/plugin-121-rider-linux.xml");
+    for classifier in ["windows-x64", "macos-x64", "linux-x64"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config/JetBrains");
+        let plugins = if classifier.starts_with("linux") {
+            dir.path().join("share/JetBrains")
+        } else {
+            config.clone()
+        };
+        fs::create_dir_all(config.join("Rider2026.1")).unwrap();
+        let root = if classifier.starts_with("linux") {
+            plugins.join("Rider2026.1")
+        } else {
+            config.join("Rider2026.1/plugins")
+        };
+        let lib = root.join("github-copilot-intellij/lib");
+        fs::create_dir_all(&lib).unwrap();
+        let descriptor = lib.join(format!(
+            "github-copilot-intellij-1.21.1-261-{classifier}.jar"
+        ));
+        let xml = fixture.replace("linux-x64", classifier);
+        fs::write(descriptor, jar(xml.as_bytes(), "META-INF/plugin.xml")).unwrap();
+        let observations = discover_at(&config, &plugins).unwrap();
+        assert_eq!(observations.len(), 1);
+        let target = &observations[0].target;
+        assert!(target.name.starts_with("Rider") && target.supports_write);
+        assert_eq!(
+            target.version.as_deref(),
+            Some(format!("1.21.1-261-{classifier}").as_str())
+        );
+        fs::write(
+            config.join("Rider2026.1/disabled_plugins.txt"),
+            "com.github.copilot\n",
+        )
+        .unwrap();
+        assert!(
+            !discover_at(&config, &plugins).unwrap()[0]
+                .target
+                .supports_write
+        );
+    }
+}
+
+#[test]
 fn official_distribution_with_many_dependencies_reads_only_the_descriptor_jar() {
     let root = tempfile::tempdir().unwrap();
     let path = install(root.path(), "IntelliJIdea2026.2");
@@ -450,6 +495,7 @@ fn jetbrains_durable_proof_is_accepted_but_client_auth_remains_separate() {
         structure_fingerprint: None,
         secret_revision: None,
         header_revision: None,
+        preset_model_ids: Vec::new(),
         target_fingerprint: "c".repeat(64),
         deployed_at: chrono::Utc::now(),
     };
@@ -466,7 +512,7 @@ fn shared_byok_is_written_once_with_native_plan_stale_checks_and_private_recover
     use crate::{deployment, transaction};
     let root = tempfile::tempdir().unwrap();
     install(root.path(), "IntelliJIdea2026.2");
-    install(root.path(), "PyCharm2026.2");
+    install(root.path(), "Rider2026.2");
     let path = root.path().join("runtime/byok.json");
     with_test_roots(root.path(), || {
         byok::with_test_path(&path, || {
@@ -513,6 +559,16 @@ fn shared_byok_is_written_once_with_native_plan_stale_checks_and_private_recover
                     .unwrap();
             tx.apply().unwrap();
             assert!(path.exists());
+            assert!(byok::prepare_at(&path, &connection, None, "owner", &[], true).is_err());
+            assert!(byok::prepare_at(
+                &path,
+                &connection,
+                None,
+                "owner",
+                &stored.ownership_after,
+                true
+            )
+            .is_ok());
             use deployment::publication::{SyncCatalog, SyncState};
             let compare = |saved: &Connection| {
                 deployment::publication::observe(
@@ -559,7 +615,14 @@ fn external_namespace_or_plugin_changes_reject_a_reviewed_plan_before_any_write(
     use crate::deployment;
     for change in ["namespace", "disabled", "reviewed-upgrade"] {
         let root = tempfile::tempdir().unwrap();
-        let descriptor = install(root.path(), "IntelliJIdea2026.2");
+        let descriptor = install(
+            root.path(),
+            if change == "reviewed-upgrade" {
+                "Rider2026.2"
+            } else {
+                "IntelliJIdea2026.2"
+            },
+        );
         let path = root.path().join("byok.json");
         with_test_roots(root.path(), || {
             byok::with_test_path(&path, || {
@@ -632,6 +695,8 @@ fn jetbrains_prepare_failure_leaves_an_earlier_vscode_target_untouched() {
     with_test_roots(root.path(), || {
         byok::with_test_path(&path, || {
             let mut targets = vec![ClientTarget {
+                environment: None,
+                registry_path: None,
                 version: None,
                 id: "vscode:fixture".into(),
                 kind: ClientKind::VsCodeCopilot,
@@ -834,7 +899,7 @@ fn byok_ownership_reopens_after_a_compatible_121_plugin_upgrade() {
     use crate::{deployment, domain::PersistentState, state::StateStore, transaction};
     let root = tempfile::tempdir().unwrap();
     install(root.path(), "IntelliJIdea2026.2");
-    let upgraded_descriptor = install(root.path(), "PyCharm2026.2");
+    let upgraded_descriptor = install(root.path(), "Rider2026.2");
     let path = root.path().join("runtime/byok.json");
     let state_path = root.path().join("state.json");
     let mut connection = connection();

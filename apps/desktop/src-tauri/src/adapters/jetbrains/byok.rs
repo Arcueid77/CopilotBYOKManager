@@ -99,12 +99,15 @@ pub(super) fn publication_endpoint(
 /// survive its rewriting exactly; bases must be a host root or an explicit /vN.
 /// Otherwise an arbitrary route could silently acquire /v1 or change protocol.
 pub fn effective_endpoint(connection: &Connection) -> AppResult<String> {
-    let url =
-        url::Url::parse(&connection.base_url).map_err(|_| invalid("Invalid JetBrains endpoint"))?;
+    effective_endpoint_for(&connection.base_url, connection.protocol)
+}
+
+pub(crate) fn effective_endpoint_for(base_url: &str, protocol: ApiProtocol) -> AppResult<String> {
+    let url = url::Url::parse(base_url).map_err(|_| invalid("Invalid JetBrains endpoint"))?;
     if url.query().is_some() {
         return Err(AppError::Unsupported("JetBrains 1.19 custom endpoints cannot faithfully project an endpoint query string. Use a query-free compatible endpoint; no configuration was written".into()));
     }
-    let input = connection.base_url.trim().trim_end_matches('/');
+    let input = base_url.trim().trim_end_matches('/');
     let terminal = [
         "/v1/messages",
         "/chat/completions",
@@ -118,12 +121,12 @@ pub fn effective_endpoint(connection: &Connection) -> AppResult<String> {
         last.strip_prefix('v')
             .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
     });
-    let route = match connection.protocol {
+    let route = match protocol {
         ApiProtocol::ChatCompletions => "/chat/completions",
         ApiProtocol::Responses => "/responses",
         ApiProtocol::Messages => "/v1/messages",
     };
-    let effective = if connection.protocol == ApiProtocol::Messages {
+    let effective = if protocol == ApiProtocol::Messages {
         if let Some((prefix, _)) = version {
             base = prefix;
         }
@@ -139,13 +142,34 @@ pub fn effective_endpoint(connection: &Connection) -> AppResult<String> {
     } else if path.is_empty() {
         true // The root explicitly uses the plugin's documented /v1 default.
     } else {
-        version
-            .is_some_and(|(_, last)| connection.protocol != ApiProtocol::Messages || last == "v1")
+        version.is_some_and(|(_, last)| protocol != ApiProtocol::Messages || last == "v1")
     };
     if !compatible {
         return Err(AppError::Unsupported("The reviewed JetBrains BYOK runtime would rewrite this endpoint to a different route. Use a host root, a compatible versioned base, or the full inference URL matching the selected protocol; no configuration was written".into()));
     }
     Ok(effective)
+}
+
+pub(crate) fn merge_preset_projection(
+    accumulated: Option<&[u8]>,
+    reviewed: Option<&[u8]>,
+    owner: &str,
+    connection_id: &str,
+) -> AppResult<Vec<u8>> {
+    let mut combined = parse(accumulated)?;
+    let mut reviewed = parse(reviewed)?;
+    for key in keys(&provider_name(owner, connection_id)?) {
+        if let Some(value) = reviewed.remove(&key) {
+            combined.insert(key, value);
+        } else {
+            combined.remove(&key);
+        }
+    }
+    let mut bytes = serde_json::to_vec_pretty(&combined)
+        .map_err(|_| invalid("Cannot render JetBrains BYOK configuration"))?;
+    bytes.push(b'\n');
+    parse(Some(&bytes))?;
+    Ok(bytes)
 }
 
 fn provider_name(owner: &str, connection: &str) -> AppResult<String> {
@@ -301,8 +325,14 @@ fn projection(map: &Map<String, Value>, owned: &[String; 3], canonical: bool) ->
 pub(crate) fn observe_current(
     path: &Path,
 ) -> AppResult<Vec<crate::deployment::publication::ConfiguredSource>> {
+    observe_bytes(safe_io::read_optional(path, MAX_BYTES)?.as_deref())
+}
+
+pub(crate) fn observe_bytes(
+    bytes: Option<&[u8]>,
+) -> AppResult<Vec<crate::deployment::publication::ConfiguredSource>> {
     use crate::deployment::publication::ConfiguredSource;
-    let map = parse(safe_io::read_optional(path, MAX_BYTES)?.as_deref())?;
+    let map = parse(bytes)?;
     let mut sources = Vec::new();
     for (key, config) in &map {
         let Some(provider) = key.strip_suffix("-provider-config") else {
@@ -431,18 +461,31 @@ pub(super) fn prepare_at(
     proofs: &[TargetOwnership],
     revoke: bool,
 ) -> AppResult<(transaction::PreparedWrite, Option<String>)> {
+    let resource = transaction::Resource::File(safe_io::resource_path(path)?);
+    prepare_resource(resource, connection, secret, owner, proofs, revoke)
+}
+
+pub(crate) fn prepare_resource(
+    resource: transaction::Resource,
+    connection: &Connection,
+    secret: Option<&str>,
+    owner: &str,
+    proofs: &[TargetOwnership],
+    revoke: bool,
+) -> AppResult<(transaction::PreparedWrite, Option<String>)> {
     validation::validate_connection(connection)?;
     validation::validate_api_key(secret)?;
     let secret = secret.filter(|value| !value.trim().is_empty());
     if !revoke {
         publication_endpoint(connection, secret.is_some()).map_err(|(_, error)| error)?;
     }
-    safe_file::ensure_regular_or_missing(path)?;
-    let before = safe_io::read_optional(path, MAX_BYTES)?;
+    let before = match &resource {
+        transaction::Resource::File(path) => safe_io::read_optional(path, MAX_BYTES)?,
+        _ => resource.read()?,
+    };
     let original = parse(before.as_deref())?;
     let provider = provider_name(owner, &connection.id)?;
     let owned = keys(&provider);
-    let resource = transaction::Resource::File(safe_io::resource_path(path)?);
     let resource_id = ownership::resource_id(&resource);
     // A managed connection appearing under another name/owner is never adopted.
     for (name, config) in &original {
@@ -504,8 +547,7 @@ pub(super) fn prepare_at(
         }
         Some(bytes)
     };
-    safe_file::ensure_regular_or_missing(path)?;
-    let write = transaction::PreparedWrite::file(path, after, false)?;
+    let write = transaction::PreparedWrite::for_registry(resource, after)?;
     if write.before != before {
         return Err(AppError::PlanChanged);
     }

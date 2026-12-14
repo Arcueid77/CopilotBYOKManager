@@ -21,6 +21,7 @@ The first release is the four-page v0.1 core, not the complete extended MVP. The
 | --- | --- |
 | [MVP implementation specification](mvp-implementation-spec.md) | Normative scope, state semantics and final acceptance criteria |
 | [Architecture](architecture.md) | Current modules, trust boundaries, storage and required invariants |
+| [Encrypted configuration transfer](configuration-transfer.md) | Portable provider contents, import conflicts and native key handling |
 | [Copilot CLI registry](copilot-cli-support.md) | Pinned providers.json schema, multi-provider publication, legacy cleanup and validation |
 | [Windows installer support](installer-support.md) | Fresh CLI discovery, real terminal progress, cancellation and partial results |
 | [Adversarial review](adversarial-review.md) | Failure cases and required mitigations |
@@ -36,10 +37,11 @@ The first release is the four-page v0.1 core, not the complete extended MVP. The
 
 | Document | Purpose |
 | --- | --- |
-| [Copilot App SQLite sync](copilot-app-sqlite-sync.md) | Default-off Windows x64 App 1.1.25 adapter, native consent, owned-row recovery and acceptance evidence |
+| [Copilot App SQLite sync](copilot-app-sqlite-sync.md) | Default-off compatible Windows x64 App database adapter, native consent, owned-row recovery and acceptance evidence |
 | [JetBrains support](jetbrains-support.md) | Reviewed plugin versions, automatic shared BYOK writes and per-IDE acceptance |
 | [Copilot App operation flow](copilot-app-support.md) | App entry points, manual setup, mixed publication, per-provider confirmations, updates and removal |
 | [VS Code detection](vscode-detection.md) | Versioned launcher/capability detection and no-surprise-window behavior |
+| [Developer runtime environments](developer-environments.md) | Local profile authority, WSL2 broker and registered mappings |
 | [Provider model discovery](provider-model-discovery.md) | Connection form, read-only catalog queries and saved-key binding |
 | [Usage sources](usage-sources.md) | Runtime quota, personal Billing, local import, prices and coverage limits |
 | [Deployment and operation hardening](hardening-handoff.md) | Ownership, Resources, pinned installations and account lifecycle |

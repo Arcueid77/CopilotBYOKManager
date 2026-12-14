@@ -76,6 +76,8 @@ fn a_fresh_install_can_wait_across_restart_and_only_sync_a_later_confirmed_provi
         draft.name = "Other provider".into();
         let other = state.store().unwrap().upsert_connection(draft).unwrap();
         state.test_targets = Some(vec![ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: TARGET_ID.into(),
             kind: ClientKind::GithubCopilotApp,
@@ -136,6 +138,8 @@ fn fixture() -> (tempfile::TempDir, ManagedState, Target, Vec<Connection>) {
         None,
     );
     state.test_targets = Some(vec![ClientTarget {
+        environment: None,
+        registry_path: None,
         version: None,
         id: TARGET_ID.into(),
         kind: ClientKind::GithubCopilotApp,
@@ -169,6 +173,80 @@ fn scoped(state: &ManagedState, target: &Target, id: &str) -> sqlite::AppResourc
         false,
     )
     .unwrap()
+}
+
+#[test]
+fn preset_reviews_app_scope_and_publishes_multiple_providers_without_enrolling_new_workers() {
+    use crate::deployment_presets::{self, Confirmations, DeploymentPreset, PresetConnection};
+    crate::secrets::with_fake_credentials(|| {
+        let (_root, state, target, connections) = fixture();
+        approve(&state, &target, vec![connections[0].id.clone()]);
+        let preset = DeploymentPreset {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "Fixture preset".into(),
+            connections: connections
+                .iter()
+                .map(|connection| PresetConnection {
+                    connection_id: connection.id.clone(),
+                    model_ids: Vec::new(),
+                })
+                .collect(),
+            target_ids: vec![TARGET_ID.into()],
+            target_kinds: vec![ClientKind::GithubCopilotApp],
+        };
+        state
+            .store()
+            .unwrap()
+            .save_presets(vec![preset.clone()])
+            .unwrap();
+        let preview = || {
+            deployment_presets::preview(&state, &preset.id)
+                .unwrap()
+                .id
+                .unwrap()
+        };
+        let id = preview();
+        assert!(deployment_presets::apply(
+            &state,
+            &id,
+            Confirmations {
+                confirmed: true,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        for connection in &connections {
+            assert!(scoped(&state, &target, &connection.id)
+                .read()
+                .unwrap()
+                .is_none());
+        }
+        let id = preview();
+        let applied = deployment_presets::apply(
+            &state,
+            &id,
+            Confirmations {
+                confirmed: true,
+                app_scope: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(applied
+            .records
+            .iter()
+            .all(|record| record.status == crate::domain::DeploymentStatus::Applied));
+        for connection in &connections {
+            assert!(scoped(&state, &target, &connection.id)
+                .read()
+                .unwrap()
+                .is_some());
+        }
+        let consent = state.app_sync.snapshot().unwrap();
+        assert_eq!(consent.scopes.len(), 1);
+        assert!(consent.scopes.contains_key(&connections[0].id));
+        assert!(consent.recovery_ids.contains(&connections[1].id));
+    });
 }
 
 #[test]
@@ -1090,6 +1168,8 @@ fn a_later_target_failure_restores_app_rows_and_retry_only_updates_the_failed_se
         std::fs::write(&path, b"[]").unwrap();
         let code_id = "vscode:stable:default".to_string();
         state.test_targets.as_mut().unwrap().push(ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: code_id.clone(),
             kind: ClientKind::VsCodeCopilot,

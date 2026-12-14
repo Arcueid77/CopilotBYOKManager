@@ -492,7 +492,8 @@ pub(crate) fn observe_configuration(
             let key = connection
                 .has_secret
                 .then_some(crate::deployment::projection::KEY_PRESENT);
-            let desired = rows::desired(connection, key, &id, live.as_ref(), target.format).ok();
+            let projected = proof.desired_connection(connection);
+            let desired = rows::desired(&projected, key, &id, live.as_ref(), target.format).ok();
             let removed = desired
                 .as_ref()
                 .is_some_and(|desired| !rows::removed(live.as_ref(), Some(desired)).is_empty());

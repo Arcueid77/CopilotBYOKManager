@@ -110,7 +110,6 @@
     const search = panel.querySelector("[data-model-search]");
     const selectionStatus = panel.querySelector("[data-model-selection]");
     const modelsField = form.elements.models;
-    const discoveredIds = new Set();
     // Track only unchanged lines added by a checkbox. Manual/original lines are
     // never removed by unchecking or by changing the discovery endpoint.
     const selected = new Map();
@@ -124,7 +123,6 @@
       const line = selected.get(id);
       if (line) modelsField.value = modelsField.value.split(/\r?\n/).filter(item => item.trim() !== line).join("\n");
       selected.delete(id);
-      for (const discovered of discoveredIds) if (discovered.toLowerCase() === id) discoveredIds.delete(discovered);
     }
     function render() {
       reconcileSelection();
@@ -146,7 +144,6 @@
             if (checkbox.checked) {
               modelsField.value = mergeModels(modelsField.value, [model]);
               selected.set(id, `${model.modelId} | ${model.name}`);
-              discoveredIds.add(model.modelId);
             } else removeSelection(id);
             modelsField.dispatchEvent(new Event("input", { bubbles: true }));
           } catch (error) { checkbox.checked = false; text(error.message); }
@@ -226,7 +223,10 @@
     modelsField.addEventListener("input", render);
     invalidate(); changed = false;
     fetchButton.disabled = !native;
-    return { discoveredIds, dispose() { disposed = true; clearTimeout(timer); job.dispose(); } };
+    return {
+      reset() { clearTimeout(timer); invalidate(); changed = false; },
+      dispose() { disposed = true; clearTimeout(timer); job.dispose(); },
+    };
   }
   return { parseHeaders, modelIds, mergeModels, preferModels, statusText, testConnection, session, mount };
 });

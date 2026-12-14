@@ -49,6 +49,8 @@ pub struct ManagedState {
     pub(crate) writes: Arc<Mutex<()>>,
     pub(crate) resource_plans: Arc<Mutex<crate::resources::ResourcePlans>>,
     pub(crate) import_reviews: Arc<Mutex<crate::provider_import::Reviews>>,
+    pub(crate) preset_reviews: Arc<Mutex<crate::deployment_presets::Reviews>>,
+    pub(crate) transfer: Arc<crate::config_transfer::Jobs>,
     pub(crate) existing_provider_plans: Arc<Mutex<crate::provider_management::Plans>>,
     recovery_plan: Arc<Mutex<Option<RecoveryPlan>>>,
     installs: Arc<Mutex<()>>,
@@ -87,6 +89,8 @@ impl ManagedState {
             writes: Arc::new(Mutex::new(())),
             resource_plans: Arc::new(Mutex::new(crate::resources::ResourcePlans::default())),
             import_reviews: Arc::new(Mutex::new(crate::provider_import::Reviews::default())),
+            preset_reviews: Arc::new(Mutex::new(crate::deployment_presets::Reviews::default())),
+            transfer: Arc::new(crate::config_transfer::Jobs::default()),
             existing_provider_plans: Arc::new(Mutex::new(
                 crate::provider_management::Plans::default(),
             )),
@@ -146,7 +150,7 @@ impl ManagedState {
     }
 }
 
-fn command_error(error: AppError) -> String {
+pub(crate) fn command_error(error: AppError) -> String {
     redact::redact_text(&error.to_string())
 }
 
@@ -178,7 +182,7 @@ pub(crate) fn dashboard_snapshot(state: &ManagedState) -> AppResult<DashboardSna
                         state: crate::domain::CredentialState::Unavailable,
                     }
                 } else {
-                    crate::secrets::observe(&connection.id)
+                    crate::secrets::observe_reference(&connection.secret_ref)
                 },
             )
         })
@@ -187,7 +191,9 @@ pub(crate) fn dashboard_snapshot(state: &ManagedState) -> AppResult<DashboardSna
         match credential_statuses[&connection.id].state {
             crate::domain::CredentialState::Stored => connection.has_secret = true,
             crate::domain::CredentialState::Missing => connection.has_secret = false,
-            crate::domain::CredentialState::Unavailable => {}
+            crate::domain::CredentialState::Locked
+            | crate::domain::CredentialState::PermissionDenied
+            | crate::domain::CredentialState::Unavailable => {}
         }
     }
     let deployment_recovery = deployment::recovery_required(std::path::Path::new(&state_path))
@@ -800,7 +806,7 @@ pub async fn preview_revoke_and_delete(
             && record.status == DeploymentStatus::Applied && !record.ownership_tracked) {
             return Err("Legacy deployments have no durable ownership proof. Review their configuration manually, or choose Detach only; no client data was changed".into());
         }
-        let targets = crate::app_sync::targets(&state);
+        let targets = crate::app_sync::targets_with_cli(&state, store.cli_registries(), store.environments());
         let owned_ids = store.ownership().iter().filter(|proof| proof.connection_id == connection_id)
             .map(|proof| proof.target_id.clone()).collect::<Vec<_>>();
         let mut plan = if owned_ids.is_empty() {
@@ -894,9 +900,8 @@ pub(crate) fn execute_stored_plan(
         &stored.plan,
         stored.plan.app_scope_confirmation,
     )?);
-    let targets = if revoke {
-        crate::app_sync::targets(state)
-    } else {
+    let mut targets = crate::app_sync::targets(state);
+    if !revoke {
         let selected = stored
             .plan
             .operations
@@ -904,8 +909,8 @@ pub(crate) fn execute_stored_plan(
             .filter(|op| op.supported)
             .map(|op| op.target_id.clone())
             .collect::<Vec<_>>();
-        crate::app_sync::publication_targets(state, &selected)
-    };
+        crate::app_sync::qualify_json_targets(state, &mut targets, &selected);
+    }
     deployment::validate_plan(&stored, &connection, &targets, &context)?;
     if !app.model_references_resolved && !stored.plan.app_model_removals.is_empty() {
         return Err(AppError::Unsupported("Confirm that affected active/default models were switched in Copilot App before removal".into()));
@@ -1111,7 +1116,7 @@ pub(crate) fn execute_stored_plan(
     })
 }
 
-fn record(
+pub(crate) fn record(
     plan: &DeploymentPlan,
     operation: &DeploymentOperation,
     status: DeploymentStatus,
@@ -1141,11 +1146,19 @@ pub async fn preview_deployment_recovery(
 ) -> Result<RecoveryPlan, String> {
     let state = state.inner().clone();
     native_job(move || {
-        let path = deployment::journal_path(state.store().map_err(command_error)?.path());
+        let (path, cli, environments) = {
+            let store = state.store().map_err(command_error)?;
+            (
+                deployment::journal_path(store.path()),
+                store.cli_registries().to_vec(),
+                store.environments().to_vec(),
+            )
+        };
         let action = action.unwrap_or_default();
         let allowed = match action {
             RecoveryAction::Restore => {
-                let mut allowed = deployment::recovery_resources().unwrap_or_default();
+                let mut allowed =
+                    deployment::recovery_resources(&cli, &environments).unwrap_or_default();
                 allowed.extend(state.app_sync.recovery_resources().unwrap_or_default());
                 allowed.extend(
                     crate::transaction::reviewed_manual_resource(&path).unwrap_or_default(),
@@ -1205,7 +1218,9 @@ pub async fn apply_deployment_recovery(
         let path = deployment::journal_path(store.path());
         match plan.action {
             RecoveryAction::Restore => {
-                let mut allowed = deployment::recovery_resources().unwrap_or_default();
+                let mut allowed =
+                    deployment::recovery_resources(store.cli_registries(), store.environments())
+                        .unwrap_or_default();
                 allowed.extend(state.app_sync.recovery_resources().unwrap_or_default());
                 allowed.extend(
                     crate::transaction::reviewed_manual_resource(&path).unwrap_or_default(),
@@ -1242,7 +1257,7 @@ pub async fn refresh_github_billing(
     crate::usage::commands::refresh_personal_github_usage(state, year, month).await
 }
 
-async fn native_job<T: Send + 'static>(
+pub(crate) async fn native_job<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(job)

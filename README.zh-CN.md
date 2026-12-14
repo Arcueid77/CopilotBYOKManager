@@ -23,7 +23,7 @@
   社区友链：<a href="https://linux.do">LINUX DO</a>
 </p>
 
-> **v0.4.2** 为 Windows x64 安装版加入一键更新。先安装此版本，之后可通过 **关于 → 检查新版 → 一键更新** 升级。[下载 Windows 或 macOS 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.4.2)。
+> **v0.5.0** 新增供应商模板、模型测试、发布方案、加密配置迁移和自动更新。[下载 Windows、macOS 或 Linux 安装包](https://github.com/Arcueid77/CopilotBYOKManager/releases/tag/v0.5.0)。
 
 ![总览：四页界面示例，使用模拟数据](docs/images/overview-zh-CN.png)
 
@@ -67,6 +67,7 @@
 | Windows 11 x64 | `CopilotBYOKManager-vX.Y.Z-windows-x64-setup.exe` | 运行安装器，安装到当前用户 |
 | Windows 11 x64 | `CopilotBYOKManager-vX.Y.Z-windows-x64-standalone.zip` | 解压后运行，需要 WebView2 |
 | macOS 15+，Intel / Apple Silicon | `CopilotBYOKManager-vX.Y.Z-macos-universal.dmg` | 将应用拖入 Applications |
+| Linux x64，Ubuntu 22.04 构建基线 | `CopilotBYOKManager-vX.Y.Z-linux-x64.deb` | 用系统软件包安装器打开下载的 DEB 文件 |
 
 Windows 安装器会在需要时下载 WebView2。
 
@@ -101,6 +102,10 @@ Windows 安装器会在需要时下载 WebView2。
 | 本地凭据与双语界面 | 系统凭据库保存主密钥；中英文；浅色 / 深色 / 跟随系统 |
 
 **总览 · 供应商 · 应用 · 关于。**[窗口与外观说明](docs/user-guide.zh-CN.md#当前四个页面)包含 Windows 托盘选项。
+
+通过供应商模板填写配置，核对请求地址、测试模型，再保存发布方案。到 **关于 → 配置迁移** 可用带口令的加密包迁移供应商，并按需携带 API 密钥和发布方案。[多机迁移步骤](docs/user-guide.zh-CN.md#保存发布方案和迁移配置)
+
+在 **关于 → 自动更新** 可开启运行期间每 6 小时检查一次新版。Windows x64 安装版还可开启空闲时自动安装并重启。
 
 <a id="security"></a>
 

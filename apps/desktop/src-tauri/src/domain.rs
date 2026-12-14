@@ -277,11 +277,42 @@ pub struct ClientTarget {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Backend-resolved CLI registry. The executable remains in `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<ClientEnvironment>,
     pub detected: bool,
     pub supports_write: bool,
     pub status: ClientStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ClientEnvironment {
+    Wsl2 {
+        distribution: String,
+        #[serde(skip, default)]
+        file: Option<crate::adapters::wsl::WslFile>,
+    },
+    DevContainer {
+        #[serde(skip, default)]
+        file: Option<crate::adapters::wsl::WslFile>,
+    },
+    RemoteSsh,
+}
+
+impl ClientTarget {
+    pub(crate) fn wsl_file(&self) -> Option<&crate::adapters::wsl::WslFile> {
+        match &self.environment {
+            Some(
+                ClientEnvironment::Wsl2 { file, .. } | ClientEnvironment::DevContainer { file },
+            ) => file.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -454,6 +485,8 @@ impl UsageDbStatus {
 pub enum CredentialState {
     Stored,
     Missing,
+    Locked,
+    PermissionDenied,
     Unavailable,
 }
 
@@ -500,6 +533,12 @@ pub struct PersistentState {
     pub resources: Vec<crate::resources::SharedResource>,
     #[serde(default)]
     pub resource_bindings: Vec<crate::resources::ResourceBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cli_registries: Vec<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub environments: Vec<crate::target_registration::Environment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployment_presets: Vec<crate::deployment_presets::DeploymentPreset>,
 }
 
 fn default_state_version() -> u32 {
@@ -520,6 +559,9 @@ impl Default for PersistentState {
             ownership: Vec::new(),
             resources: Vec::new(),
             resource_bindings: Vec::new(),
+            cli_registries: Vec::new(),
+            environments: Vec::new(),
+            deployment_presets: Vec::new(),
         }
     }
 }

@@ -9,50 +9,24 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 pub(super) fn path() -> AppResult<PathBuf> {
+    super::routing::effective()
+}
+
+pub(super) fn test_path() -> Option<PathBuf> {
     #[cfg(test)]
-    if let Some(path) = TEST_PATH.with(|p| p.borrow().clone()) {
-        return Ok(path);
-    }
-    crate::platform::home_dir()
-        .map(|h| h.join(".copilot/providers.json"))
-        .ok_or_else(|| AppError::Config("Cannot resolve Copilot configuration root".into()))
+    return TEST_PATH.with(|p| p.borrow().clone());
+    #[cfg(not(test))]
+    None
 }
 
-pub(crate) fn resource() -> AppResult<transaction::Resource> {
-    Ok(transaction::Resource::File(safe_io::resource_path(
-        &path()?
-    )?))
+pub(crate) fn resource(path: &Path) -> AppResult<transaction::Resource> {
+    Ok(transaction::Resource::File(super::routing::checked(path)?))
 }
 
-pub(super) fn ensure_default_root() -> AppResult<()> {
-    if override_presence()?.into_iter().any(|v| v) {
-        return Err(AppError::Unsupported("A custom COPILOT_HOME or COPILOT_PROVIDERS_CONFIG is set. This adapter currently supports the default ~/.copilot/providers.json path".into()));
-    }
-    Ok(())
-}
-
-pub(super) fn routing_fingerprint() -> AppResult<String> {
-    // Registry bytes are fingerprinted as a Resource, including projected after
-    // bytes. Only routing-root metadata belongs here, not the live before file.
-    fingerprint::json("cli-routing-root-v2", &(path()?, override_presence()?))
-}
-
-pub(super) fn override_presence() -> AppResult<[bool; 2]> {
-    #[cfg(test)]
-    if test_active() {
-        return Ok([false; 2]);
-    }
-    let inherited = [
-        std::env::var_os("COPILOT_HOME").is_some(),
-        std::env::var_os("COPILOT_PROVIDERS_CONFIG").is_some(),
-    ];
-    #[cfg(windows)]
-    {
-        let current = super::env_snapshot::routing_overrides()?;
-        Ok([inherited[0] || current[0], inherited[1] || current[1]])
-    }
-    #[cfg(not(windows))]
-    Ok(inherited)
+pub(super) fn routing_fingerprint(path: &Path) -> AppResult<String> {
+    // Registry bytes are fingerprinted as a Resource. This covers changes to
+    // the public routing variables even when the old file still exists.
+    fingerprint::json("cli-routing-root-v3", &(path, super::routing::overrides()?))
 }
 
 pub(super) fn provider_name(owner: &str, connection: &str) -> AppResult<String> {
@@ -82,20 +56,24 @@ fn projection(root: &Map<String, Value>, provider: &str, canonical: bool) -> App
     )
 }
 
-pub(super) fn observe(
-    connections: &[Connection],
-    owner: &str,
-) -> AppResult<Option<Vec<ConfiguredSource>>> {
-    ensure_default_root()?;
-    observe_at(&path()?, connections, owner)
-}
-
-fn observe_at(
+pub(super) fn observe_at(
     path: &Path,
     connections: &[Connection],
     owner: &str,
 ) -> AppResult<Option<Vec<ConfiguredSource>>> {
-    let root = parse(safe_io::read_optional(path, MAX_BYTES)?.as_deref())?;
+    observe_bytes(
+        safe_io::read_optional(path, MAX_BYTES)?.as_deref(),
+        connections,
+        owner,
+    )
+}
+
+pub(crate) fn observe_bytes(
+    bytes: Option<&[u8]>,
+    connections: &[Connection],
+    owner: &str,
+) -> AppResult<Option<Vec<ConfiguredSource>>> {
+    let root = parse(bytes)?;
     let providers = root["providers"].as_array().unwrap();
     let models = root["models"].as_array().unwrap();
     if providers.is_empty() && models.is_empty() {
@@ -199,19 +177,19 @@ pub(crate) fn import_at(
     Ok(catalog)
 }
 
-pub(super) fn prepare_owned(
+pub(super) fn prepare_at(
+    path: &Path,
     connection: &Connection,
     secret: Option<&str>,
     owner: &str,
     proofs: &[TargetOwnership],
     revoke: bool,
 ) -> AppResult<(transaction::PreparedWrite, Option<String>)> {
-    ensure_default_root()?;
-    prepare_at(&path()?, connection, secret, owner, proofs, revoke)
+    prepare_resource(resource(path)?, connection, secret, owner, proofs, revoke)
 }
 
-fn prepare_at(
-    path: &Path,
+pub(crate) fn prepare_resource(
+    resource: transaction::Resource,
     connection: &Connection,
     secret: Option<&str>,
     owner: &str,
@@ -220,11 +198,13 @@ fn prepare_at(
 ) -> AppResult<(transaction::PreparedWrite, Option<String>)> {
     validation::validate_connection(connection)?;
     validation::validate_api_key(secret)?;
-    let before = safe_io::read_optional(path, MAX_BYTES)?;
+    let before = match &resource {
+        transaction::Resource::File(path) => safe_io::read_optional(path, MAX_BYTES)?,
+        _ => resource.read()?,
+    };
     let original = parse(before.as_deref())?;
     let mut root = original.clone();
     let provider = provider_name(owner, &connection.id)?;
-    let resource = transaction::Resource::File(safe_io::resource_path(path)?);
     if revoke {
         ownership::verify_binding(
             proofs,
@@ -277,7 +257,7 @@ fn prepare_at(
         parse(Some(&bytes))?;
         Some(bytes)
     };
-    let mut write = transaction::PreparedWrite::file(path, after, false)?;
+    let mut write = transaction::PreparedWrite::for_registry(resource, after)?;
     if write.before != before {
         return Err(AppError::PlanChanged);
     }
@@ -295,6 +275,34 @@ fn prepare_at(
     }
     write.before = before;
     Ok((write, claim))
+}
+
+pub(crate) fn merge_preset_projection(
+    accumulated: Option<&[u8]>,
+    reviewed: Option<&[u8]>,
+    owner: &str,
+    connection_id: &str,
+) -> AppResult<Vec<u8>> {
+    let mut combined = parse(accumulated)?;
+    let reviewed = parse(reviewed)?;
+    let provider = provider_name(owner, connection_id)?;
+    for (field, identity) in [("providers", "name"), ("models", "provider")] {
+        let index = remove_group(&mut combined, field, identity, &provider);
+        let entries = reviewed[field]
+            .as_array()
+            .ok_or_else(schema::unsupported)?
+            .iter()
+            .filter(|entry| entry[identity].as_str() == Some(provider.as_str()))
+            .cloned();
+        combined[field]
+            .as_array_mut()
+            .ok_or_else(schema::unsupported)?
+            .splice(index..index, entries);
+    }
+    let mut bytes = serde_json::to_vec_pretty(&combined).map_err(|_| schema::unsupported())?;
+    bytes.push(b'\n');
+    parse(Some(&bytes))?;
+    Ok(bytes)
 }
 
 fn render(connection: &Connection, secret: Option<&str>, provider: &str) -> (Value, Vec<Value>) {

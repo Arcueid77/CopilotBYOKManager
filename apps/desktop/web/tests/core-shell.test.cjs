@@ -27,6 +27,7 @@ function shell({ delayManual = false, delayImport = false } = {}) {
   const invoke = async command => {
     calls.push(command);
     if (command === 'get_dashboard') return structuredClone(snapshot);
+    if (command === 'get_manager_update_preferences') return { autoCheck: false, autoInstall: false, canAutoInstall: true, windowsSetup: true };
     if (command === 'get_provider_import_availability') return delayImport ? new Promise(() => {}) : { targetIds: [], batch: false };
     if (command === 'get_manual_provider_status') return delayManual ? new Promise(() => {}) : [];
     if (command === 'get_app_sync_status') return { enabled:false, phase:'disabled', selectedConnectionIds:[], ownedConnectionIds:[], results:[] };
@@ -37,7 +38,7 @@ function shell({ delayManual = false, delayImport = false } = {}) {
     throw Error(`Unexpected command: ${command}`);
   };
   const installer = { busy: false, checking: false, hydrate() {}, mount() {}, setLoading(value) { this.checking = value; } };
-  const context = { document, console, crypto: webcrypto, TextEncoder, queueMicrotask, setTimeout: () => 0, setInterval: () => 0, clearInterval() {},
+  const context = { document, console, crypto: webcrypto, TextEncoder, queueMicrotask, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     sessionStorage: { getItem() { return null; }, setItem() {} }, scrollTo() {}, __TAURI__: { core: { invoke } },
     CopilotBYOKManagerI18n: i18n, CopilotBYOKManagerCore: require('../core-ui.js'), CopilotBYOKManagerLoader: require('../core-loader.js'),
     CopilotBYOKManagerManager: require('../manager-ui.js'), CopilotBYOKManagerClients: require('../client-presentation.js'),
@@ -45,11 +46,15 @@ function shell({ delayManual = false, delayImport = false } = {}) {
     CopilotBYOKManagerWorkspace: require('../workspace-ui.js'),
     CopilotBYOKManagerProviderImport: require('../provider-import.js'),
     CopilotBYOKManagerProviderManagement: { create() { return {}; } },
+    CopilotBYOKManagerInlineDeployment: require('../inline-deployment.js'),
     CopilotBYOKManagerSetup: require('../setup-ui.js'), CopilotBYOKManagerInstaller: installer,
     CopilotBYOKManagerAccount: { hydrate() {}, mount() {} }, CopilotBYOKManagerAppearance: { apply() {} },
     CopilotBYOKManagerUI: { capture() { return null; }, restore() {}, modal() { return { active: false, busy: false, close: () => true }; } } };
   context.window = context;
   i18n.setLocale('zh-CN', { persist: false });
+  for (const script of ['deployment-presets.js', 'config-transfer.js', 'manager-updates.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', script), 'utf8'), context, { filename: script });
+  }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8'), context, { filename: 'app.js' });
   const route = name => elements['primary-nav'].listeners.click[0]({ target: { closest: () => nav.find(button => button.dataset.route === name) } });
   return { elements, calls, route, installer };
@@ -65,6 +70,8 @@ test('the real core shell renders all four routes while optional metadata is sti
     route(page); assert.equal(elements.content.dataset.route, page); assert.ok(elements.content.innerHTML.length > 0);
   }
   assert.doesNotMatch(calls.join(','), /get_installation_status|get_setup_status/);
+  assert.equal(calls.filter(name => name === 'get_manager_update_preferences').length, 1);
+  assert.doesNotMatch(calls.join(','), /check_manager_update|apply_automatic_manager_update/);
   assert.ok(calls.includes('get_provider_import_availability'));
   assert.equal(elements['import-providers-button'].hidden, true);
   assert.equal(elements['overview-publish-button'].hidden, false);

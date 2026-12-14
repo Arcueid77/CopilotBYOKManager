@@ -2,7 +2,7 @@ use crate::error::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +43,8 @@ pub(crate) enum CaptureMode {
     Standard,
     #[cfg(windows)]
     VsCodeCli,
+    #[cfg(windows)]
+    Wsl,
 }
 
 #[derive(Debug)]
@@ -162,13 +164,64 @@ pub(crate) fn run_capture_cancelable(
     mode: CaptureMode,
     cancel: Option<&AtomicBool>,
 ) -> AppResult<CapturedOutput> {
+    capture(
+        executable,
+        args,
+        timeout,
+        max_output_bytes,
+        mode,
+        cancel,
+        None,
+    )
+}
+
+#[cfg(windows)]
+pub(crate) fn run_wsl(
+    executable: &Path,
+    args: &[&OsStr],
+    input: Option<Vec<u8>>,
+) -> AppResult<CapturedOutput> {
+    capture(
+        executable,
+        args,
+        Duration::from_secs(12),
+        6 * 1024 * 1024,
+        CaptureMode::Wsl,
+        None,
+        input,
+    )
+}
+
+fn capture(
+    executable: &Path,
+    args: &[&OsStr],
+    timeout: Duration,
+    max_output_bytes: usize,
+    mode: CaptureMode,
+    cancel: Option<&AtomicBool>,
+    input: Option<Vec<u8>>,
+) -> AppResult<CapturedOutput> {
     check_cancel(cancel)?;
     #[cfg(feature = "local-e2e")]
     if crate::test_support::active() {
         return crate::test_support::process(executable, args, mode);
     }
 
-    if timeout.is_zero() || max_output_bytes == 0 || max_output_bytes > MAX_CAPTURE_BYTES {
+    #[cfg(windows)]
+    let limit = if mode == CaptureMode::Wsl {
+        6 * 1024 * 1024
+    } else {
+        MAX_CAPTURE_BYTES
+    };
+    #[cfg(not(windows))]
+    let limit = MAX_CAPTURE_BYTES;
+    if timeout.is_zero()
+        || max_output_bytes == 0
+        || max_output_bytes > limit
+        || input
+            .as_ref()
+            .is_some_and(|bytes| bytes.len() > 12 * 1024 * 1024)
+    {
         return Err(AppError::InvalidInput(
             "Invalid process timeout or capture limit".into(),
         ));
@@ -178,7 +231,11 @@ pub(crate) fn run_capture_cancelable(
     let mut command = Command::new(&executable);
     command
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     configure_capture(&mut command, mode);
@@ -190,6 +247,11 @@ pub(crate) fn run_capture_cancelable(
     let mut child = command
         .spawn()
         .map_err(|error| AppError::io(&executable, error))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
     let tree = match ProcessTree::attach(&child) {
         Ok(tree) => tree,
         Err(error) => {
@@ -227,9 +289,17 @@ pub(crate) fn run_capture_cancelable(
         // exited parent into an unbounded reader-thread join.
         let (stdout, stdout_truncated) = receive_reader(out, deadline, cancel)?;
         let (stderr, stderr_truncated) = receive_reader(err, deadline, cancel)?;
+        #[cfg(windows)]
+        let stdout = if mode == CaptureMode::Wsl {
+            decode_wsl(&stdout)
+        } else {
+            String::from_utf8_lossy(&stdout).into_owned()
+        };
+        #[cfg(not(windows))]
+        let stdout = String::from_utf8_lossy(&stdout).into_owned();
         Ok(CapturedOutput {
             status,
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stdout,
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
             stdout_truncated,
             stderr_truncated,
@@ -243,6 +313,20 @@ pub(crate) fn run_capture_cancelable(
     result
 }
 
+#[cfg(windows)]
+fn decode_wsl(raw: &[u8]) -> String {
+    let data = raw.strip_prefix(&[0xff, 0xfe]).unwrap_or(raw);
+    if data.len() % 2 == 0 && (raw.starts_with(&[0xff, 0xfe]) || data.get(1) == Some(&0)) {
+        return String::from_utf16_lossy(
+            &data
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        );
+    }
+    String::from_utf8_lossy(raw).into_owned()
+}
+
 fn configure_capture(command: &mut Command, mode: CaptureMode) {
     sanitize_child_environment(command, false);
     #[cfg(windows)]
@@ -254,6 +338,8 @@ fn configure_capture(command: &mut Command, mode: CaptureMode) {
             // Mirror the official code.cmd without running a shell or changing
             // the parent's environment. Code.exe alone is the GUI entry point.
             command.env("ELECTRON_RUN_AS_NODE", "1");
+        } else if mode == CaptureMode::Wsl {
+            command.env_remove("WSLENV");
         }
     }
     #[cfg(not(windows))]

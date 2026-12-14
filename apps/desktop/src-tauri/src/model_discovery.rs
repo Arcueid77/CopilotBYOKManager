@@ -14,6 +14,7 @@ const MAX_MODELS: usize = 2048;
 const MAX_PAGES: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(15);
 static RUNNING: AtomicBool = AtomicBool::new(false);
+pub(crate) mod probe;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -165,7 +166,7 @@ fn key_from_store(
     credential(input, saved.as_ref(), read)
 }
 
-fn endpoint(input: &DiscoveryInput) -> Result<Url, Status> {
+fn validated_url(input: &DiscoveryInput) -> Result<Url, Status> {
     if input
         .connection_id
         .as_ref()
@@ -194,10 +195,14 @@ fn endpoint(input: &DiscoveryInput) -> Result<Url, Status> {
             return Err(Status::InvalidInput);
         }
     }
+    Url::parse(input.base_url.trim()).map_err(|_| Status::InvalidInput)
+}
+
+fn endpoint(input: &DiscoveryInput) -> Result<Url, Status> {
+    let mut url = validated_url(input)?;
     if input.provider_kind == ProviderKind::Azure {
         return Err(Status::Unsupported);
     }
-    let mut url = Url::parse(input.base_url.trim()).map_err(|_| Status::InvalidInput)?;
     if url.query().is_some() {
         return Err(Status::InvalidInput);
     }
@@ -218,6 +223,21 @@ fn endpoint(input: &DiscoveryInput) -> Result<Url, Status> {
         url.query_pairs_mut().append_pair("limit", "1000");
     }
     Ok(url)
+}
+
+fn agent(url: &Url, timeout: Duration) -> ureq::Agent {
+    let config = crate::platform::http_config()
+        .https_only(false)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .timeout_connect(Some(timeout.min(Duration::from_secs(5))));
+    let config = if url.scheme() == "http" {
+        config.proxy(None)
+    } else {
+        config
+    };
+    config.build().into()
 }
 
 fn canonical_headers(headers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -412,19 +432,7 @@ fn fetch(
                 .checked_sub(started.elapsed())
                 .filter(|d| !d.is_zero())
                 .ok_or(Status::NetworkError)?;
-            let config = crate::platform::http_config()
-                .https_only(false)
-                .max_redirects(0)
-                .http_status_as_error(false)
-                .timeout_global(Some(timeout))
-                .timeout_connect(Some(timeout.min(Duration::from_secs(5))));
-            // Loopback requests must never send credentials through an ambient proxy.
-            let config = if url.scheme() == "http" {
-                config.proxy(None)
-            } else {
-                config
-            };
-            let agent: ureq::Agent = config.build().into();
+            let agent = agent(&url, timeout);
             let mut request = agent.get(crate::platform::endpoint(url.as_str()));
             for (name, value) in &headers {
                 request = request.header(name, value);

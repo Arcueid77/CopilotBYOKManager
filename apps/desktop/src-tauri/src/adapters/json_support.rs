@@ -171,7 +171,7 @@ pub(crate) fn qualify(targets: &mut [ClientTarget], selected: &[String]) {
     let mut editors = std::collections::BTreeMap::new();
     for target in targets
         .iter_mut()
-        .filter(|t| t.detected && t.supports_write)
+        .filter(|t| t.detected && t.supports_write && t.environment.is_none())
     {
         match target.kind {
             ClientKind::VsCodeCopilot => {
@@ -194,7 +194,7 @@ pub(crate) fn qualify(targets: &mut [ClientTarget], selected: &[String]) {
                 }
             }
             ClientKind::CopilotCli => {
-                if let Err(error) = super::copilot_cli::check_publication_root() {
+                if let Err(error) = super::copilot_cli::registry_for(target) {
                     target.supports_write = false;
                     target.status = ClientStatus::ReadOnly;
                     target.diagnostic = Some(crate::redact::redact_text(&error.to_string()));
@@ -230,6 +230,8 @@ mod tests {
     use super::*;
     fn target() -> ClientTarget {
         ClientTarget {
+            environment: None,
+            registry_path: None,
             version: None,
             id: "test".into(),
             kind: ClientKind::CopilotCli,

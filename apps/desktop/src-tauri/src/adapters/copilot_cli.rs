@@ -4,7 +4,6 @@ use crate::domain::{
 };
 use crate::error::{AppError, AppResult};
 use std::collections::BTreeMap;
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -17,34 +16,60 @@ pub(crate) mod existing;
 mod ownership_tests;
 pub(crate) mod provider_registry;
 mod registry_schema;
+pub(crate) mod routing;
 #[cfg(test)]
 pub(crate) use provider_registry::import_at as import_catalog_at_for_test;
 
-pub(crate) fn import_catalog(collect_keys: bool) -> AppResult<crate::provider_import::Catalog> {
-    provider_registry::ensure_default_root()?;
-    provider_registry::import_at(&provider_registry::path()?, collect_keys)
+pub(crate) fn registry_for(target: &ClientTarget) -> AppResult<PathBuf> {
+    if let Some(path) = target.registry_path.as_deref() {
+        return routing::checked(Path::new(path));
+    }
+    #[cfg(test)]
+    if let Some(path) = provider_registry::test_path() {
+        return routing::checked(&path);
+    }
+    Err(AppError::Config(
+        "Copilot CLI registry is unavailable".into(),
+    ))
+}
+
+pub(crate) fn import_catalog(
+    path: &Path,
+    collect_keys: bool,
+) -> AppResult<crate::provider_import::Catalog> {
+    provider_registry::import_at(&routing::checked(path)?, collect_keys)
 }
 
 pub(crate) fn observe_current(
+    path: &Path,
     connections: &[Connection],
     owner: &str,
 ) -> AppResult<Vec<crate::deployment::publication::ConfiguredSource>> {
-    if let Some(sources) = provider_registry::observe(connections, owner)? {
+    if let Some(sources) = provider_registry::observe_at(path, connections, owner)? {
         return Ok(sources);
     }
-    current::observe(connections)
+    if active_default(path) {
+        current::observe(connections)
+    } else {
+        Ok(Vec::new())
+    }
 }
 
-pub(crate) fn routing_fingerprint() -> AppResult<String> {
-    provider_registry::routing_fingerprint()
+fn active_default(path: &Path) -> bool {
+    routing::default_path()
+        .and_then(|default| routing::checked(&default))
+        .is_ok_and(|default| default == path)
+        && provider_registry::path()
+            .and_then(|active| routing::checked(&active))
+            .is_ok_and(|active| active == path)
+}
+
+pub(crate) fn routing_fingerprint(target: &ClientTarget) -> AppResult<String> {
+    provider_registry::routing_fingerprint(&registry_for(target)?)
 }
 
 pub(crate) fn has_custom_home() -> AppResult<bool> {
-    Ok(provider_registry::override_presence()?[0])
-}
-
-pub(crate) fn check_publication_root() -> AppResult<()> {
-    provider_registry::ensure_default_root()
+    Ok(routing::overrides()?.has_home())
 }
 
 pub(crate) fn model_selection_id(
@@ -98,7 +123,7 @@ const BLOCK_START: &str = "# >>> CopilotBYOKManager Copilot CLI >>>";
 #[cfg(unix)]
 const BLOCK_END: &str = "# <<< CopilotBYOKManager Copilot CLI <<<";
 
-pub fn discover_target() -> ClientTarget {
+pub fn discover_targets(registered: &[PathBuf]) -> Vec<ClientTarget> {
     let resolved = discovery::executable();
     let diagnostic = resolved
         .as_ref()
@@ -106,14 +131,17 @@ pub fn discover_target() -> ClientTarget {
         .map(|e| crate::redact::redact_text(&e.to_string()));
     let executable = resolved.ok().flatten();
     let detected = executable.is_some();
-    ClientTarget {
+    let active = provider_registry::path().and_then(|path| routing::checked(&path));
+    let base = ClientTarget {
+        environment: None,
+        registry_path: None,
         version: None,
-        id: "copilot-cli:user-environment".to_string(),
+        id: routing::DEFAULT_ID.to_owned(),
         kind: ClientKind::CopilotCli,
         name: "GitHub Copilot CLI".to_string(),
         detail: diagnostic.clone().unwrap_or_else(|| {
             if detected {
-                "~/.copilot/providers.json · multiple providers and models".to_string()
+                "Copilot CLI provider registry".to_string()
             } else {
                 "The copilot executable was not found in the current search paths".to_string()
             }
@@ -129,7 +157,53 @@ pub fn discover_target() -> ClientTarget {
             ClientStatus::NotInstalled
         },
         diagnostic,
+    };
+    let mut targets = Vec::new();
+    let mut paths = std::collections::BTreeSet::new();
+    match active {
+        Ok(path) => {
+            paths.insert(path.clone());
+            targets.push(registry_target(&base, &path));
+            if let Ok(default) = routing::default_path().and_then(|path| routing::checked(&path)) {
+                if paths.insert(default.clone()) {
+                    targets.push(registry_target(&base, &default));
+                }
+            }
+        }
+        Err(error) => {
+            let mut unavailable = base.clone();
+            unavailable.id = "copilot-cli:unavailable".into();
+            unavailable.supports_write = false;
+            unavailable.status = ClientStatus::Error;
+            unavailable.diagnostic = Some(crate::redact::redact_text(&error.to_string()));
+            targets.push(unavailable);
+        }
     }
+    for path in registered {
+        // Retain the identity of an inaccessible registered profile for recovery;
+        // it gains write permission only after the path can be revalidated.
+        let canonical = routing::checked(path);
+        let observed = canonical.as_ref().unwrap_or(path);
+        if !paths.insert(observed.clone()) {
+            continue;
+        }
+        let mut target = registry_target(&base, observed);
+        if canonical.is_err() {
+            target.supports_write = false;
+            target.status = ClientStatus::Error;
+            target.diagnostic =
+                Some("The registered Copilot CLI registry is inaccessible or linked".into());
+        }
+        targets.push(target);
+    }
+    targets
+}
+
+fn registry_target(base: &ClientTarget, path: &Path) -> ClientTarget {
+    let mut target = base.clone();
+    target.id = routing::id(path).expect("a bounded UTF-8 path serializes");
+    target.registry_path = Some(path.to_string_lossy().into_owned());
+    target
 }
 
 fn supports_models(connection: &Connection) -> bool {
@@ -149,7 +223,13 @@ pub fn preview(
         .unwrap_or("<no enabled model>");
     let writable = target.detected && target.supports_write;
     let compatible = revoke || supports_models(connection);
-    let supported = writable && compatible;
+    let needs_base = !revoke
+        && crate::provider_templates::cli_needs_base_url(
+            &connection.base_url,
+            connection.protocol,
+            connection.provider_kind,
+        );
+    let supported = writable && compatible && !needs_base;
     DeploymentOperation {
         id: Uuid::new_v4().to_string(),
         target_id: target.id.clone(),
@@ -157,9 +237,13 @@ pub fn preview(
         title: format!("Activate {} for Copilot CLI", connection.name),
         description: if supported {
             format!(
-                "Publish {} enabled model(s) to ~/.copilot/providers.json",
-                connection.enabled_models().count()
+                "Publish {} enabled model(s) to {}",
+                connection.enabled_models().count(),
+                target.registry_path.as_deref().unwrap_or("providers.json")
             )
+        } else if writable && needs_base {
+            "Use an API base URL without the inference path. For Messages, omit the trailing /v1."
+                .into()
         } else if writable {
             "Copilot CLI requires tool-calling models; disable incompatible models before publishing".into()
         } else {
@@ -176,7 +260,11 @@ pub fn preview(
                 .to_string(),
         ],
         supported,
-        blocker: (writable && !compatible).then_some(DeploymentBlocker::ModelToolCallingRequired),
+        blocker: if writable && needs_base {
+            Some(DeploymentBlocker::IncompatibleEndpoint)
+        } else {
+            (writable && !compatible).then_some(DeploymentBlocker::ModelToolCallingRequired)
+        },
         diff: None,
         overwrite_required: false,
         requires_restart: true,
@@ -278,7 +366,11 @@ pub(crate) fn prepare(
     connection: &Connection,
     secret: Option<&str>,
 ) -> AppResult<Vec<crate::transaction::PreparedWrite>> {
-    provider_registry::ensure_default_root()?;
+    if !active_default(&routing::checked(&routing::default_path()?)?) {
+        return Err(AppError::Unsupported(
+            "The legacy CLI environment route is outside the active default profile".into(),
+        ));
+    }
     validate_existing_configuration()?;
     let values = desired_environment(connection, secret)?;
     #[cfg(windows)]
@@ -356,13 +448,31 @@ fn legacy_resources() -> AppResult<Vec<crate::transaction::Resource>> {
     }
 }
 
-pub(crate) fn observed_resources() -> AppResult<Vec<crate::transaction::Resource>> {
-    let mut resources = legacy_resources()?;
-    resources.push(provider_registry::resource()?);
+pub(crate) fn observed_resources(
+    target: &ClientTarget,
+) -> AppResult<Vec<crate::transaction::Resource>> {
+    let path = registry_for(target)?;
+    let mut resources = if target.id == routing::DEFAULT_ID {
+        legacy_resources()?
+    } else {
+        Vec::new()
+    };
+    resources.push(provider_registry::resource(&path)?);
     Ok(resources)
 }
 
+pub(crate) fn recovery_resources(registered: &[PathBuf]) -> Vec<crate::transaction::Resource> {
+    let mut resources = legacy_resources().unwrap_or_default();
+    let candidates = [routing::default_path(), provider_registry::path()]
+        .into_iter()
+        .filter_map(Result::ok)
+        .chain(registered.iter().cloned());
+    resources.extend(candidates.filter_map(|path| provider_registry::resource(&path).ok()));
+    resources
+}
+
 pub(crate) fn prepare_owned(
+    target: &ClientTarget,
     connection: &Connection,
     secret: Option<&str>,
     owner_id: &str,
@@ -374,11 +484,21 @@ pub(crate) fn prepare_owned(
     Option<String>,
 )> {
     use crate::deployment::ownership;
-    let legacy = proofs.iter().any(|p| {
-        p.owner_id == owner_id
-            && p.connection_id == connection.id
-            && p.resource_id == ownership::cli_resource_id()
-    });
+    if let Some(file) = target.wsl_file() {
+        let resource = crate::transaction::Resource::WslFile(Box::new(file.clone()));
+        let id = ownership::resource_id(&resource);
+        let (write, projection) = provider_registry::prepare_resource(
+            resource, connection, secret, owner_id, proofs, revoke,
+        )?;
+        return Ok((vec![write], id, projection));
+    }
+    let path = registry_for(target)?;
+    let legacy = target.id == routing::DEFAULT_ID
+        && proofs.iter().any(|p| {
+            p.owner_id == owner_id
+                && p.connection_id == connection.id
+                && p.resource_id == ownership::cli_resource_id()
+        });
     if revoke && legacy {
         return Ok((
             prepare_legacy_owned(connection, secret, owner_id, proofs, true)?,
@@ -387,12 +507,12 @@ pub(crate) fn prepare_owned(
         ));
     }
     let (write, projection) =
-        provider_registry::prepare_owned(connection, secret, owner_id, proofs, revoke)?;
+        provider_registry::prepare_at(&path, connection, secret, owner_id, proofs, revoke)?;
     let resource_id = ownership::resource_id(&write.resource);
     let mut writes = vec![write];
     // Upgrade only this Connection's durably owned environment route. Foreign
     // routes and other Connections stay untouched; all cleanup is journaled.
-    if !revoke && legacy {
+    if !revoke && legacy && active_default(&path) {
         writes.extend(prepare_legacy_owned(
             connection, None, owner_id, proofs, true,
         )?);

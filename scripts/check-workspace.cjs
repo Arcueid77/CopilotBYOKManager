@@ -16,7 +16,7 @@ const server=http.createServer((req,res)=>{
   if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file));
 });
-function fixture(){
+function fixture(templates){
   const model=(id,name)=>({id:'native-'+id,modelId:id,name,enabled:true,capabilities:{contextWindow:32000,toolCalling:true,vision:null,reasoning:null,maxOutputTokens:null}});
   const provider=(id,name)=>({id,name,enabled:true,baseUrl:'https://'+id+'.example.invalid/v1',providerKind:'openai',protocol:'chat-completions',headers:{'X-Example':'retained'},models:[model(id+'-code','Code Model'),model(id+'-chat','Chat Model')],hasSecret:true,createdAt:'2026-11-03T00:00:00Z',updatedAt:'2026-11-03T00:00:00Z'});
   const client=(id,kind,name)=>({id,kind,name,detail:'Synthetic installation',path:'C:\\fixture\\'+id,detected:true,supportsWrite:true,status:'available'});
@@ -25,8 +25,12 @@ function fixture(){
     clientConfigurations:[{targetId:'vscode:stable:default',state:'available',sources:[{connectionId:'north',name:'Northstar',modelCount:2}]},{targetId:'vscode:insiders:default',state:'available',sources:[]},{targetId:'cli',state:'available',sources:[{connectionId:'north',name:'Northstar',modelCount:2},{connectionId:'team',name:'团队网关 · Development & Research',modelCount:2}]},{targetId:'idea',state:'available',sources:[]},{targetId:'pycharm',state:'available',sources:[]}],deployments:[],credentialStatuses:{},usageDb:{state:'available',schemaVersion:3}};
   const sync={reviewSupported:true,enabled:false,phase:'disabled',selectedConnectionIds:[],ownedConnectionIds:[],results:[]};
   const plans=new Map();let counter=0;
+  const presets=[];
+  const presetPlans=new Map();
+  let bundleReview=false;
   const listeners=new Map();
-  window.__fixture={state,sync,calls:[],saved:null,failApply:false};
+  window.__fixture={state,sync,calls:[],saved:null,failApply:false,
+    updatePrefs:{autoCheck:false,autoInstall:false,windowsSetup:true,canAutoInstall:true,nextCheckAt:0,last:null}};
   function importRows(targetIds) {
     return (window.__fixture.importCandidates||[]).map(row=>{
       const saved=state.connections.find(p=>p.baseUrl===row.baseUrl&&p.protocol===row.protocol);
@@ -40,9 +44,24 @@ function fixture(){
     window.__fixture.calls.push(command);
     if(command==='set_tray_locale')return;
     if(command==='get_dashboard')return structuredClone(state);
-    if(command==='check_manager_update')return structuredClone(window.__fixture.managerUpdate);
-    if(command==='apply_manager_update'){
+    if(command==='get_manager_update_preferences')return structuredClone(window.__fixture.updatePrefs);
+    if(command==='set_manager_update_preference'){
+      assertFixture(['autoCheck','autoInstall'].includes(args.preference)&&typeof args.enabled==='boolean');
+      window.__fixture.updatePrefs[args.preference]=args.enabled;
+      return structuredClone(window.__fixture.updatePrefs);
+    }
+    if(command==='check_manager_update'){
+      const {updatePrefs,managerUpdate}=window.__fixture;
+      assertFixture(typeof args.automatic==='boolean'&&(!args.automatic||updatePrefs.autoCheck));
+      window.__fixture.scheduledCheck=args.automatic;
+      const at=Math.floor(Date.now()/1000);
+      updatePrefs.last={at,availableVersion:managerUpdate.availableVersion,failed:false};
+      updatePrefs.nextCheckAt=at+21600;
+      return structuredClone(managerUpdate);
+    }
+    if(command==='apply_manager_update'||command==='apply_automatic_manager_update'){
       const fixture=window.__fixture;
+      if(command==='apply_automatic_manager_update')assertFixture(fixture.updatePrefs.autoInstall&&!fixture.managerUpdate.offer.install);
       assertFixture(Object.keys(args).length===1&&args.planId===fixture.managerUpdate.offer?.planId);
       fixture.managerUpdate.offer=null;
       fixture.managerUpdateRequest=structuredClone(args);
@@ -153,6 +172,59 @@ function fixture(){
     }
     if(command==='set_connection_enabled'){state.connections.find(c=>c.id===args.connectionId).enabled=args.enabled;return true;}
     if(command==='discover_connection_models')return {status:'available',models:[{modelId:'synthetic-new',name:'New Model'}]};
+    if(command==='get_provider_templates')return templates;
+    if(command==='export_config_bundle'){
+      assertFixture(args.passphrase==='fixture transfer passphrase');
+      assertFixture(args.selection.connectionIds.length===3 && !args.selection.keyConnectionIds.length);
+      return {providers:3,keys:0,presets:1,omittedHeaders:1,omittedQueries:0,omittedPresets:0};
+    }
+    if(command==='preview_config_bundle'){
+      if(args.passphrase!=='fixture transfer passphrase')throw {kind:'authentication'};
+      bundleReview=true;
+      return {id:'fixture-bundle-review',providers:[
+        {name:'Northstar',endpoint:'https://example.invalid/v2',protocol:'chat-completions',models:1,conflict:'sameName',keepKeyAllowed:false,includesKey:true,localCredential:'stored'},
+        {name:'Portable fixture',endpoint:'https://portable.invalid/v1',protocol:'responses',models:2,conflict:'none',keepKeyAllowed:true,includesKey:false},
+      ],presets:[{name:'Portable preset',providers:[0,1],nameConflict:false}]};
+    }
+    if(command==='discard_config_bundle'){bundleReview=false;return null;}
+    if(command==='apply_config_bundle'){
+      assertFixture(bundleReview && args.reviewId==='fixture-bundle-review' && args.confirmation.confirmed);
+      assertFixture(args.confirmation.includePresets && args.confirmation.choices.length===2);
+      assertFixture(args.confirmation.choices[0].action==='replace' && args.confirmation.choices[0].importKey);
+      bundleReview=false;
+      return {added:1,replaced:1,skipped:0,keys:1,presets:1,skippedPresets:0,previousKeysRetained:0};
+    }
+    if(command==='get_deployment_presets')return presets;
+    if(command==='save_deployment_preset'){
+      const preset={...args.input,id:'fixture-preset'};
+      assertFixture(preset.connections.length===2 && preset.connections[0].modelIds[0]==='north-code');
+      presets.push(preset);return preset;
+    }
+    if(command==='preview_deployment_preset'){
+      const preset=presets.find(item=>item.id===args.presetId);
+      const id='fixture-preset-plan';
+      const view={id,name:preset.name,plans:preset.connections.map(member=>({
+        connectionId:member.connectionId,connectionName:state.connections.find(c=>c.id===member.connectionId).name,
+        operations:preset.targetIds.map(targetId=>({targetId,
+          targetKind:state.clients.find(c=>c.id===targetId).kind, supported:true, diff:{modelsAdded:1}, changes:[]}))
+      }))};
+      presetPlans.set(id,view);return view;
+    }
+    if(command==='discard_deployment_preset'){presetPlans.delete(args.planId);return null;}
+    if(command==='apply_deployment_preset'){
+      const plan=presetPlans.get(args.planId);
+      assertFixture(plan && args.confirmations.confirmed && args.confirmations.cli);
+      presetPlans.delete(args.planId);
+      return {records:plan.plans.flatMap(member=>member.operations.map(operation=>({...operation, status:'applied'})))};
+    }
+    if(command==='describe_provider_routes'){
+      const url = args.baseUrl + (args.protocol === 'messages' ? '/v1/messages' : '/chat/completions');
+      return {vscode:{url},cli:{url},jetbrains:{url}};
+    }
+    if(command==='probe_connection_model'){
+      assertFixture(args.input.confirmed && args.input.modelId==='north-code' && args.input.test==='vision' && !args.input.connection.apiKey);
+      return {status:'available',observed:true};
+    }
     if(command==='preview_deployment'){
       const id='plan-'+(++counter),connection=state.connections.find(c=>c.id===args.connectionId);
       const operations=args.targetIds.map(targetId=>{
@@ -204,7 +276,8 @@ async function main(){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,executablePath:process.env.COPILOT_BYOK_MANAGER_BROWSER||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
   const errors=[],results=[];
-  const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});await context.addInitScript(fixture);
+  const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});
+  await context.addInitScript(fixture, JSON.parse(fs.readFileSync(path.join(root, 'provider-presets.json'), 'utf8')));
   const origin='http://127.0.0.1:'+server.address().port;
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
@@ -247,6 +320,74 @@ async function main(){
     await geometry();await capture('apps-grouped');results.push('Apps: four families and independent profile targets');
     await visit('connections');await page.locator('#provider-search').fill('团队');
     assert.equal(await page.locator('.provider-list-item').count(),1);await page.locator('#provider-search').fill('');
+    await page.locator('#add-connection-button').click();
+    await page.locator('#provider-template option[value="anthropic"]').waitFor({state:'attached'});
+    await page.locator('#provider-template').selectOption('anthropic');
+    await page.locator('[data-apply-provider-template]').click();
+    assert.equal(await page.locator('#base-url').inputValue(),'https://api.anthropic.com');
+    assert.equal(await page.locator('#protocol').inputValue(),'messages');
+    await page.locator('[data-provider-routes] summary').click();
+    await page.locator('[data-provider-route-list] code').first().waitFor();
+    assert.equal(await page.locator('[data-provider-route-list] code').first().textContent(),'https://api.anthropic.com/v1/messages');
+    await geometry();
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.some(command=>/^(discover_connection_models|probe_connection_model)$/.test(command))),false);
+    await page.locator('.modal-header [data-modal-close]').click();
+    await page.locator('[data-discard-editing]').click();
+    results.push('Provider template fills the draft and computes client URLs without discovery or inference');
+    await page.locator('#deployment-presets-button').click();
+    await page.locator('[data-new-preset]').click();
+    await page.locator('[name="presetName"]').fill('Work preset');
+    const firstPresetProvider=page.locator('[data-preset-provider="0"]');
+    await firstPresetProvider.locator('[name="presetProvider"]').check();
+    await firstPresetProvider.locator('[name="presetSubset"]').check();
+    await firstPresetProvider.locator('[name="presetModel"][value="north-code"]').check();
+    await page.locator('[data-preset-provider="1"] [name="presetProvider"]').check();
+    await page.locator('[name="presetTarget"][value="cli"]').check();
+    await page.locator('[name="presetTarget"][value="vscode:stable:default"]').check();
+    await page.locator('[data-save-preset]').click();
+    await page.locator('[data-review-preset]').click();
+    await page.locator('[data-preset-confirm="cli"]').waitFor();
+    assert.equal(await page.locator('.preset-review-provider').count(),2);
+    assert.equal(await page.locator('.preset-review-target').count(),4);
+    assert.equal(await page.locator('[data-apply-preset]').isDisabled(),true);
+    await geometry();
+    await page.locator('[data-preset-confirm="cli"]').check();
+    await page.locator('[data-apply-preset]').click();
+    await page.locator('.modal').waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.filter(command=>command==='apply_deployment_preset').length),1);
+    results.push('Deployment preset previews two providers and two app instances, with CLI confirmation before one apply');
+    await visit('about');
+    await page.locator('[data-action="export-config-bundle"]').click();
+    assert.equal(await page.locator('[name="exportKey"]:checked').count(),0);
+    await page.locator('[name="exportPresets"]').check();
+    await page.locator('[name="passphrase"]').fill('fixture transfer passphrase');
+    await page.locator('[name="confirmPassphrase"]').fill('fixture transfer passphrase');
+    await page.locator('[data-transfer-submit]').click();
+    await page.locator('.transfer-result').waitFor();
+    await page.locator('.modal-header [data-modal-close]').click();
+    await page.locator('[data-action="import-config-bundle"]').click();
+    await page.locator('[name="passphrase"]').fill('fixture incorrect passphrase');
+    await page.locator('[data-transfer-submit]').click();
+    await page.getByText('口令错误，或配置包已损坏。').waitFor();
+    assert.equal(await page.locator('[name="passphrase"]').inputValue(),'');
+    await page.locator('[name="passphrase"]').fill('fixture transfer passphrase');
+    await page.locator('[data-transfer-submit]').click();
+    const replace=page.locator('[data-import-provider="0"]');
+    await replace.waitFor();
+    assert.equal(await replace.locator('[data-import-action]').inputValue(),'');
+    assert.equal(await replace.locator('[data-import-key]').isChecked(),false);
+    await replace.locator('[data-import-action]').selectOption('replace');
+    assert.equal(await page.locator('[data-transfer-apply]').isDisabled(),true);
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.includes('apply_config_bundle')),false);
+    await replace.locator('[data-import-key]').check();
+    await geometry();
+    await page.locator('#toast-root > *').first().waitFor({state:'detached'});
+    await capture('transfer-review');
+    await page.locator('[data-transfer-apply]').click();
+    await page.locator('.transfer-result').waitFor();
+    await page.locator('.modal-header [data-modal-close]').click();
+    await visit('connections');
+    results.push('Encrypted configuration transfer: no default key export, wrong passphrase, explicit replacement and preset rebind');
     await page.locator('[data-action="select-provider"][data-id="north"]').click();
     await capture('providers-zh-light');
     const modelRows=await page.locator('.provider-detail .model-row').evaluateAll(rows=>rows.map(row=>({x:row.getBoundingClientRect().x,y:row.getBoundingClientRect().y,bottom:row.getBoundingClientRect().bottom})));
@@ -260,6 +401,15 @@ async function main(){
     await discovered.check();
     await page.locator('[data-draft-model-list]').getByText('New Model',{exact:true}).waitFor();
     await discovered.uncheck();
+    await page.locator('[data-capability-model="0"]').click();
+    const probe=page.locator('[data-run-model-probe]');
+    assert.equal(await probe.isDisabled(),true);
+    await page.locator('[data-probe-kind]').selectOption('vision');
+    await page.locator('[data-probe-consent]').check();
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.includes('probe_connection_model')),false);
+    await probe.click();
+    await page.locator('[data-use-model-probe]').click();
+    assert.equal(await page.locator('[data-capability-field="vision"]').inputValue(),'true');
     const box=await page.locator('[data-draft-model="0"]').boundingBox();assert.equal(box.width,17);assert.equal(box.height,17);
     await page.locator('[data-draft-model="0"]').uncheck();
     await page.emulateMedia({colorScheme:'dark'});
@@ -274,6 +424,7 @@ async function main(){
     const saved=await page.evaluate(()=>window.__fixture.saved);
     assert.equal(saved.models[0].modelId,'manual-model');assert.equal(saved.models.find(m=>m.modelId==='north-code').enabled,false);
     assert.equal(saved.models.find(m=>m.modelId==='north-code').capabilities.contextWindow,32000);assert.equal(saved.headers['X-Example'],'retained');
+    assert.equal(saved.models.find(m=>m.modelId==='north-code').capabilities.vision,true);
     results.push('Drawer: dirty close guard, model flags/order, manual IDs and native capabilities retained');
     await page.locator('.provider-detail [data-action="deploy-connection"]').click();await page.locator('#publication-provider').waitFor();
     assert.equal(await page.locator('.manager-route-warning').count(),0);
@@ -710,11 +861,52 @@ async function main(){
     await visit('about');
     await page.locator('.core-recovery').waitFor({state:'detached'});
     await page.evaluate(()=>{
-      window.__fixture.managerUpdate={currentVersion:'0.4.1',availableVersion:'0.5.0',offer:{planId:'reviewed-update',install:false}};
+      window.__fixture.managerUpdate={currentVersion:'0.5.0',availableVersion:'0.5.1',offer:{planId:'reviewed-update',install:false}};
     });
     const updatePanel=page.locator('[data-manager-update]');
     const checkUpdate=updatePanel.locator('[data-action="check-manager-update"]');
     const runUpdate=updatePanel.locator('[data-action="apply-manager-update"]');
+    const autoCheck=page.locator('#manager-autoCheck'),autoInstall=page.locator('#manager-autoInstall');
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.includes('check_manager_update')),false);
+    assert.equal(await autoInstall.getAttribute('aria-checked'),'false');
+    await autoCheck.click();
+    await runUpdate.waitFor();
+    assert.equal(await page.evaluate(()=>window.__fixture.scheduledCheck),true);
+    assert.equal(await page.locator('#manager-update-badge').isVisible(),true);
+    assert.equal(await page.locator('#manager-update-notice').isVisible(),false);
+    await autoInstall.click();
+    await page.locator('#manager-update-notice').waitFor();
+    await capture('manager-auto-update');
+    await visit('connections');
+    await page.locator('#add-connection-button').click();
+    await page.locator('#base-url').fill('https://draft.example.test/v1');
+    await page.locator('#manager-update-notice').waitFor({state:'hidden',timeout:3000});
+    assert.equal(await page.locator('#base-url').inputValue(),'https://draft.example.test/v1');
+    assert.equal(await page.evaluate(()=>window.__fixture.managerUpdateRequest),undefined);
+    await page.locator('.modal-header [data-modal-close]').click();
+    await page.locator('[data-discard-editing]').click();
+    await visit('about');
+    await page.locator('#manager-update-notice').waitFor({timeout:7000});
+    await page.locator('#manager-update-later').click();
+    assert.equal(await page.locator('#manager-update-notice').isVisible(),false);
+    assert.equal(await page.evaluate(()=>window.__fixture.managerUpdateRequest),undefined);
+    await autoCheck.click();
+    assert.equal(await autoCheck.getAttribute('aria-checked'),'false');
+    assert.equal(await autoInstall.getAttribute('aria-checked'),'true');
+    await checkUpdate.click();
+    await page.locator('#manager-update-notice').waitFor();
+    assert.equal(await page.evaluate(()=>window.__fixture.scheduledCheck),false);
+    await page.getByRole('dialog',{name:'自动更新'}).waitFor({timeout:25000});
+    assert.deepEqual(await page.evaluate(()=>window.__fixture.managerUpdateRequest),{planId:'reviewed-update'});
+    assert.equal(await page.evaluate(()=>window.__fixture.calls.filter(c=>c==='apply_automatic_manager_update').length),1);
+    await page.evaluate(()=>window.__fixture.finishManagerUpdate('verificationFailed'));
+    await updatePanel.getByText('安装包校验失败，请重新检查新版。',{exact:true}).waitFor();
+    await autoInstall.click();
+    await page.evaluate(()=>{
+      window.__fixture.managerUpdate.offer={planId:'reviewed-update',install:false};
+      delete window.__fixture.managerUpdateRequest;
+    });
+    results.push('Automatic updates: independent preferences, scheduled discovery, defer and manual discovery with automatic handoff and verification failure');
     await checkUpdate.click();
     await runUpdate.waitFor();
     assert.equal(await runUpdate.innerText(),'一键更新');

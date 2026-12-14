@@ -6,6 +6,7 @@ use crate::{
     transaction::Resource,
 };
 use chrono::Utc;
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -17,7 +18,98 @@ pub(crate) struct PublicationGrant {
     connection_id: String,
 }
 
+/// A preset authorizes one reviewed batch. Recovery enrollment endures, while
+/// the background worker keeps its previously approved provider scopes.
+pub(crate) struct PresetPublicationGrant {
+    approvals: BTreeMap<String, Approval>,
+    reserved_revision: String,
+    epoch: u64,
+}
+
 impl Jobs {
+    pub(crate) fn reserve_preset_publication(
+        &self,
+        members: &[(&Connection, &Approval)],
+    ) -> AppResult<Option<PresetPublicationGrant>> {
+        let Some((_, first)) = members.first() else {
+            return Ok(None);
+        };
+        let epoch = self.settings_epoch.load(Ordering::Acquire);
+        let mut store = self.mode.lock().map_err(|_| AppError::Lock)?;
+        let mut mode = store.snapshot()?;
+        let revision = mode.revision()?;
+        if !mode.enabled || !self.same_settings_epoch(epoch) {
+            return Err(AppError::PlanChanged);
+        }
+        check_recovery_target(&mode, &first.target)?;
+        let mut approvals = BTreeMap::new();
+        for (connection, approval) in members {
+            if approval.revoke
+                || approval.target != first.target
+                || approval.consent_revision != revision
+                || approval
+                    .grant_epoch
+                    .is_some_and(|reviewed| reviewed != epoch)
+            {
+                return Err(AppError::PlanChanged);
+            }
+            if approval.grant_epoch.is_none() {
+                if self.cancelled.load(Ordering::Acquire) {
+                    return Err(AppError::PlanChanged);
+                }
+                mode.approve(connection, &approval.target)?;
+            }
+            approvals.insert(connection.id.clone(), (*approval).clone());
+        }
+        if !mode
+            .target
+            .as_ref()
+            .is_some_and(|target| target.same_scope(&first.target))
+        {
+            mode.scopes.clear();
+            mode.granted_at = None;
+            mode.target = Some(first.target.clone());
+        }
+        mode.recovery_ids.extend(approvals.keys().cloned());
+        mode.validate(&self.owner)?;
+        let reserved_revision = mode.revision()?;
+        if reserved_revision != revision {
+            store.save(mode)?;
+        }
+        Ok(Some(PresetPublicationGrant {
+            approvals,
+            reserved_revision,
+            epoch,
+        }))
+    }
+
+    pub(crate) fn authorize_preset_publication(
+        &self,
+        resource: &Resource,
+        grant: Option<&PresetPublicationGrant>,
+    ) -> AppResult<()> {
+        let resource = match resource {
+            Resource::AppSqlite(resource) => resource,
+            Resource::AppManualProvider(_) => return Err(AppError::PlanUnavailable),
+            _ => return Ok(()),
+        };
+        let grant = grant.ok_or(AppError::PlanChanged)?;
+        let approval = grant
+            .approvals
+            .get(&resource.connection_id)
+            .ok_or(AppError::PlanChanged)?;
+        if resource.revoke
+            || resource.owner_id != self.owner
+            || resource.target != approval.target
+            || resource.consent_revision != approval.consent_revision
+            || !self.same_settings_epoch(grant.epoch)
+            || self.snapshot()?.revision()? != grant.reserved_revision
+        {
+            return Err(AppError::PlanChanged);
+        }
+        Ok(())
+    }
+
     pub(super) fn publication_approval(&self, connection: &Connection) -> AppResult<Approval> {
         let epoch = self.settings_epoch.load(Ordering::Acquire);
         let mode = self.snapshot()?;

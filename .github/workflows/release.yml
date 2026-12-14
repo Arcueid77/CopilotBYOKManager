@@ -15,7 +15,7 @@ on:
         required: true
         default: all
         type: choice
-        options: [all, windows, macos]
+        options: [all, windows, macos, linux]
       mode:
         description: 'publish makes a verified Draft public as a pre-release candidate'
         required: true
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [windows-latest, macos-15, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -91,6 +91,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev pkg-config
       - name: Install the supported Rust toolchain
         run: |
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
@@ -107,7 +112,7 @@ jobs:
 
   build-windows:
     needs: [validate, test]
-    if: needs.validate.outputs.platform != 'macos' && needs.validate.outputs.mode != 'publish'
+    if: (needs.validate.outputs.platform == 'all' || needs.validate.outputs.platform == 'windows') && needs.validate.outputs.mode != 'publish'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -137,7 +142,7 @@ jobs:
 
   build-macos-adhoc:
     needs: [validate, test]
-    if: needs.validate.outputs.platform != 'windows' && needs.validate.outputs.macosSigning == 'ad-hoc' && needs.validate.outputs.mode != 'publish'
+    if: (needs.validate.outputs.platform == 'all' || needs.validate.outputs.platform == 'macos') && needs.validate.outputs.macosSigning == 'ad-hoc' && needs.validate.outputs.mode != 'publish'
     runs-on: macos-15
     timeout-minutes: 120
     # Default packaging needs no Apple account, environment or credentials.
@@ -169,7 +174,7 @@ jobs:
 
   build-macos:
     needs: [validate, test]
-    if: needs.validate.outputs.platform != 'windows' && needs.validate.outputs.macosSigning == 'developer-id' && needs.validate.outputs.mode != 'publish'
+    if: (needs.validate.outputs.platform == 'all' || needs.validate.outputs.platform == 'macos') && needs.validate.outputs.macosSigning == 'developer-id' && needs.validate.outputs.mode != 'publish'
     runs-on: macos-15
     timeout-minutes: 120
     # Only an explicitly selected Developer ID build receives Apple secrets.
@@ -207,13 +212,46 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-linux:
+    needs: [validate, test]
+    if: (needs.validate.outputs.platform == 'all' || needs.validate.outputs.platform == 'linux') && needs.validate.outputs.mode != 'publish'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev pkg-config
+          rustup toolchain install 1.88.0 --profile minimal --target x86_64-unknown-linux-gnu
+          rustup default 1.88.0
+      - run: npm ci
+      - name: Build and verify Linux x64 Debian package
+        env:
+          RELEASE_MODE: ${{ needs.validate.outputs.mode }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: node scripts/package-linux.mjs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-${{ needs.validate.outputs.sha }}
+          path: target/platform-assets/linux/*
+          if-no-files-found: error
+          retention-days: 14
+
   assemble-release:
-    needs: [validate, test, build-windows, build-macos-adhoc, build-macos]
+    needs: [validate, test, build-windows, build-macos-adhoc, build-macos, build-linux]
     if: >-
       always() && !cancelled() && needs.validate.result == 'success' && needs.test.result == 'success' && needs.validate.outputs.mode != 'publish' &&
       (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
       (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
-      (needs.build-macos-adhoc.result == 'success' || needs.build-macos-adhoc.result == 'skipped')
+      (needs.build-macos-adhoc.result == 'success' || needs.build-macos-adhoc.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -234,6 +272,11 @@ jobs:
         with:
           name: macos-${{ needs.validate.outputs.macosSigning == 'ad-hoc' && 'adhoc' || 'notarized' }}-${{ needs.validate.outputs.sha }}
           path: target/platform-assets/macos
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.build-linux.result == 'success'
+        with:
+          name: linux-${{ needs.validate.outputs.sha }}
+          path: target/platform-assets/linux
       - name: Assemble exact asset set, provenance, notes and SHA256SUMS
         env:
           RELEASE_SHA: ${{ needs.validate.outputs.sha }}

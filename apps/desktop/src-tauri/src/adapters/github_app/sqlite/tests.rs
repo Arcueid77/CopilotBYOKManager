@@ -119,6 +119,7 @@ fn proof(write: &PreparedWrite, p: &Provider) -> TargetOwnership {
         structure_fingerprint: None,
         secret_revision: None,
         header_revision: None,
+        preset_model_ids: Vec::new(),
         target_fingerprint: "0".repeat(64),
         deployed_at: chrono::Utc::now(),
     }

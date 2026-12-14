@@ -82,6 +82,11 @@ jobs:
           npm run build -- --no-bundle -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --input-type=module -e "import {assertWindowsGuiApplication} from './scripts/release-artifacts.mjs'; assertWindowsGuiApplication('target/release/copilot-byok-manager.exe');"
+      - name: Verify the Linux desktop executable
+        if: runner.os == 'Linux'
+        run: |
+          npm run build -- --no-bundle -- --locked
+          node --input-type=module -e "import {assertLinuxExecutable} from './scripts/release-artifacts.mjs'; assertLinuxExecutable('target/release/copilot-byok-manager');"
       - name: Check patch whitespace
         shell: bash
         run: git show --format= --check HEAD

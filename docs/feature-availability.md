@@ -1,18 +1,20 @@
 # CopilotBYOKManager feature availability
 
-Updated 2026-11-21. The core edition has four pages: Overview, Providers, Apps and About. [Version roadmap](../ROADMAP.md).
+Updated 2026-12-14. The core edition has four pages: Overview, Providers, Apps and About. [Version roadmap](../ROADMAP.md)
 
 ## Available in the current interface
 
 - Provider endpoint, OS-held key and model management; catalog discovery, preferred model, enablement and explicit deletion choices.
 - App detection, reviewed installation and official account steps; supported provider preview/publication and manual App guidance.
-- Detected app versions, a reviewed Windows x64 Copilot App download option, and on-demand manager updates through the official Windows x64 setup. macOS uses the release download link.
+- Detected app versions and a reviewed Windows x64 Copilot App download option. About supports manual or scheduled manager update checks. The installed Windows x64 edition offers one-click or opt-in automatic installation. Standalone, macOS and Linux users can open the release downloads.
 - Copilot App provider-specific manual guides and independently saved confirmation records, including changed-configuration follow-up. See [the operation flow](copilot-app-support.md).
 - Persistent per-target publication results, publication/revocation history and safe recovery, within the four pages.
 - English and Simplified Chinese; Light, Dark and System appearance, with a bounded saved preference.
 - Windows close-to-tray by default, saved Tray/Exit choice on About, left-click restore, localized right-click Open main window / Exit menu and repeated-launch wakeup. Ordinary minimize stays on the taskbar. Unavailable tray, hide failure or unreadable preferences keep normal close. Browser preview and other platforms do not claim Windows tray behavior.
 
 See [implementation status](implementation-status.md) for the evidence attached to this source.
+
+The development build adds provider templates, explicit model probes, client URL previews, deployment presets and encrypted configuration transfer. [Provider editor](provider-model-discovery.md) · [Configuration transfer](configuration-transfer.md)
 
 ## Experimental App integration
 
@@ -37,7 +39,7 @@ This is a frontend availability change, not removal of native services. Normal s
 
 Windows x64 current-user NSIS and macOS Universal DMG are the required v0.1 delivery formats. Publisher signing and completed manual acceptance are optional under the maintainer's 2026-10-17 release decision. Mac packages retain both architectures and Hardened Runtime; explicitly selected Developer ID builds also require notarization and stapling. Dry-run artifacts cannot be promoted. See [release engineering](release-engineering.md).
 
-Current-source native integration, Windows tray behavior, clean Windows installation and real app/provider requests require their own evidence. JetBrains/Rider runtime acceptance remains deferred until the maintainer resumes it. A browser fixture, passing unit test or compiled EXE cannot substitute for these checks.
+Current-source native integration, Windows tray behavior, clean Windows installation and real app/provider requests require their own evidence. Rider is covered by adapter fixtures. Its model picker and provider requests are tracked as runtime acceptance.
 
 Extended NativeIsolated UI cases that navigate to hidden Usage/Resources/Settings are not current core-interface tests. Keep backend regressions; adapt the UI suite before claiming a fresh full run. See [local validation](local-validation-plan.md) and [release criteria](release-criteria.md).
 

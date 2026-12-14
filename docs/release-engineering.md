@@ -1,6 +1,6 @@
-# Release engineering for the v0.4 core configuration edition
+# Release engineering for the v0.5 core configuration edition
 
-The v0.4.2 candidate adds one-click updates for the installed Windows x64 manager.
+The v0.5.0 candidate adds Linux x64 Debian packages and opt-in automatic updates. The installed Windows x64 manager uses the same verified NSIS setup for manual and automatic upgrades.
 
 The maintainer's **2026-10-17 decision permits publication without publisher signing or completed manual acceptance**, and requests feature/download notes without signing or acceptance notices. Automated checks, exact source/package provenance and native safety contracts remain required. The scope is Overview / Providers / Apps / About; hidden Usage, Billing and Resources stay retained and unmounted. See [release criteria (中文)](release-criteria.md) and [specification §21](mvp-implementation-spec.md#21-final-acceptance).
 
@@ -18,11 +18,12 @@ Configure one provider. Publish it safely across your Copilot clients.
 | --- | --- |
 | `CopilotBYOKManager-vX.Y.Z-windows-x64-setup.exe` | Required; Tauri NSIS, current user |
 | `CopilotBYOKManager-vX.Y.Z-macos-universal.dmg` | Required for Draft/public release; both architectures, Hardened Runtime; Developer ID optional |
+| `CopilotBYOKManager-vX.Y.Z-linux-x64.deb` | Required for Draft/public release; x86-64 Debian package |
 | `SHA256SUMS.txt` | Required; covers every attachment except itself, including metadata and release notes |
 | `CopilotBYOKManager-vX.Y.Z-windows-x64-standalone.zip` | Optional extra; EXE + license + data-location warning, not a fully portable app |
 | `release-metadata.json`, `RELEASE-NOTES.md` | Exact source SHA, version, toolchain, architecture/build results and concise feature/install notes |
 
-Mac dry-run uses `CopilotBYOKManager-vX.Y.Z-macos-universal-testing-adhoc.dmg` and cannot be promoted. A fresh Draft build uses the regular release filename and may use ad-hoc signing. Actual signature/notarization results remain in machine-readable metadata. A platform-only dry-run is valid; Draft/public releases require both platforms.
+Mac dry-run uses `CopilotBYOKManager-vX.Y.Z-macos-universal-testing-adhoc.dmg` and cannot be promoted. A fresh Draft build uses the regular release filename and may use ad-hoc signing. Actual signature/notarization results remain in machine-readable metadata. A platform-only dry-run is valid. Draft and public releases require all three platform packages.
 
 The product is `CopilotBYOKManager`, the executable and package are `copilot-byok-manager`, the Bundle ID is `io.github.avalonero.copilotbyokmanager`, and the configuration root is `CopilotBYOKManager`. The credential service is `io.github.avalonero.copilotbyokmanager.connections`.
 
@@ -46,14 +47,16 @@ For a version bump, update those application sources together (not every third-p
 
 | Trigger / mode | Source | Result |
 | --- | --- | --- |
-| Push `v*` | Must resolve to existing strict `vX.Y.Z`, version matches | Full checks + both formal packages → **Draft only** |
+| Push `v*` | Must resolve to existing strict `vX.Y.Z`, version matches | Full checks and three platform packages → **Draft only** |
 | Dispatch `dry-run` | `main`, full 40-character SHA on main ancestry, or strict existing tag | Full checks, selected platform(s), Actions artifacts only; no Release API mutation |
-| Dispatch `draft` | Existing strict version tag, `platform=all` | Full checks + both packages; creates/updates only a Draft |
+| Dispatch `draft` | Existing strict version tag, `platform=all` | Full checks and three platform packages, then creates or updates the Draft |
 | Dispatch `publish` | Existing strict version tag, `platform=all`, existing Draft | Rechecks the same source; downloads and verifies the Draft's exact bytes before making it public as a Pre-release |
 
 Dispatch the workflow **from main**. `ref` is the separate source input, not the workflow execution branch. No pull_request/pull_request_target event or fork repository is accepted. A target must be reachable from origin/main, and for formal modes its workflow blob must match the executing workflow. Ref syntax is bounded and passed as argument arrays, never executable shell text. Resolution freezes a full SHA; all subsequent jobs check out that SHA.
 
-Draft jobs are validate → Windows/macOS tests → platform builds → assembly → verified Release upload. Publish reruns checks, skips builds/assembly and **promotes the existing Draft attachments without replacing them**. If a Draft needs different bytes or notes, explicitly rerun `draft`, verify its new hashes, and then publish. Public releases are never overwritten.
+Draft jobs are validate → Windows/macOS/Linux tests → platform builds → assembly → verified Release upload. Publish reruns checks and promotes the verified Draft attachments. If a Draft needs different bytes or notes, explicitly rerun `draft`, verify its new hashes, and then publish.
+
+The Linux x64 builder uses Ubuntu 22.04 with WebKitGTK 4.1 and D-Bus development libraries. Run `node scripts/package-linux.mjs` on the same baseline to build and inspect the Debian package. It checks the ELF architecture, Debian version, package architecture and expected application path before provenance and checksum assembly. Linux desktop installation and Secret Service behavior are tracked as runtime acceptance. [Tauri Debian packaging](https://v2.tauri.app/distribute/debian/)
 
 Build failure, changed tag, missing/extra/empty attachments, dirty CI source, mismatched version/SHA, inconsistent architecture/signing metadata or any hash mismatch stops the process. Missing Apple secrets fail only an explicitly selected Developer ID build; it never silently falls back. Public promotion downloads all Draft attachments and verifies the complete set, digest list, provenance and notes again. Recovery is an explicit rerun against the same tag, not a moved tag or automatic attachment deletion.
 
@@ -117,21 +120,21 @@ gh workflow run release.yml --ref main -f ref=main -f platform=all -f mode=dry-r
 gh workflow run release.yml --ref main -f ref=<FULL_REVIEWED_SHA> -f platform=macos -f mode=dry-run
 
 # Only after version alignment and approval to create/push the actual tag:
-git tag -a v0.4.2 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.4.2"
-git push origin v0.4.2
+git tag -a v0.5.0 <FULL_REVIEWED_SHA> -m "CopilotBYOKManager v0.5.0"
+git push origin v0.5.0
 
 # A tag push defaults to Draft. Explicitly rerun/update a Draft if needed:
-gh workflow run release.yml --ref main -f ref=v0.4.2 -f platform=all -f mode=draft
+gh workflow run release.yml --ref main -f ref=v0.5.0 -f platform=all -f mode=draft
 
 # After verifying the Draft files, with maintainer publication authorization:
-gh workflow run release.yml --ref main -f ref=v0.4.2 -f platform=all -f mode=publish
+gh workflow run release.yml --ref main -f ref=v0.5.0 -f platform=all -f mode=publish
 ```
 
 Download and inspect Draft assets, SHA256SUMS and metadata before promotion. Update the [release notes template](release-notes-template.md) **before tagging**. Internal evidence stays truthful; release notes need no signing or acceptance notices. The workflow does not change repository settings or create Apple credentials. Stable/Latest promotion remains a separate maintainer decision.
 
 ## Evidence still required
 
-The [Mac dry-run at `dad7bd4`](https://github.com/Arcueid77/CopilotBYOKManager/actions/runs/38706651589) passed on the hosted Mac, including the final DMG payload. Real-machine checks remain tracked separately, without blocking the maintainer-authorized release or being reported as passed. Rider remains deferred. Full details: [release criteria (中文)](release-criteria.md), [local validation (中文)](local-validation-plan.md), [current evidence](implementation-status.md).
+The [Mac dry-run at `dad7bd4`](https://github.com/Arcueid77/CopilotBYOKManager/actions/runs/38706651589) passed on the hosted Mac, including the final DMG payload. Rider is covered by adapter fixtures and awaits runtime validation. [Release criteria (中文)](release-criteria.md) · [Local validation (中文)](local-validation-plan.md) · [Current evidence](implementation-status.md)
 
 The engineering host's default tests pass, but requiring file-symlink fixtures with `COPILOT_BYOK_MANAGER_TEST_REQUIRE_LINKS=1` fails locally with Windows privilege error 1314. That local limitation remains; it is not a passed local symlink branch. Both ordinary CI and Release tests retain the strict setting, and the hosted Windows/Mac release suites passed it at `dad7bd4` with Node 22. Local Windows packaging used Node 24; keep these evidence layers distinct.
 

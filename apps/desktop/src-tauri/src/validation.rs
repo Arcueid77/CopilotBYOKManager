@@ -47,7 +47,7 @@ pub fn validate_connection(connection: &Connection) -> AppResult<()> {
         MAX_SECRET_REF_BYTES,
     )?;
     validate_endpoint(&connection.base_url)?;
-    if connection.secret_ref != format!("connection:{}", connection.id) {
+    if !valid_provider_reference(&connection.id, &connection.secret_ref) {
         return Err(AppError::InvalidInput(
             "Provider credential reference has the wrong owner or purpose".into(),
         ));
@@ -108,6 +108,20 @@ pub fn validate_connection_id(id: &str) -> AppResult<()> {
         ));
     }
     validate_required_text("Connection id", id, MAX_CONNECTION_ID_BYTES)
+}
+
+fn valid_provider_reference(id: &str, reference: &str) -> bool {
+    if reference.strip_prefix("connection:") == Some(id) {
+        return true;
+    }
+    reference
+        .strip_prefix("connection-slot:")
+        .and_then(|suffix| suffix.split_once(':'))
+        .is_some_and(|(slot, owner)| {
+            owner == id
+                && uuid::Uuid::parse_str(slot)
+                    .is_ok_and(|uuid| !uuid.is_nil() && uuid.to_string() == slot)
+        })
 }
 
 pub(crate) fn validate_headers(headers: &BTreeMap<String, String>) -> AppResult<()> {
@@ -179,6 +193,34 @@ pub fn validate_api_key(value: Option<&str>) -> AppResult<()> {
 /// Persisted identity fields are checked before normalization so malformed
 /// state cannot silently manufacture replacement identifiers during startup.
 pub fn validate_persisted_identities(state: &PersistentState) -> AppResult<()> {
+    use crate::adapters::copilot_cli::routing;
+    if state.environments.len() > 16 {
+        return Err(AppError::InvalidInput(
+            "Too many registered runtime environments".into(),
+        ));
+    }
+    for (index, entry) in state.environments.iter().enumerate() {
+        entry.validate()?;
+        if state.environments[..index].contains(entry) {
+            return Err(AppError::InvalidInput(
+                "Duplicate runtime environment".into(),
+            ));
+        }
+    }
+    let mut registries = HashSet::new();
+    if state.cli_registries.len() > routing::MAX_REGISTERED {
+        return Err(AppError::InvalidInput(
+            "Too many registered CLI registries".into(),
+        ));
+    }
+    for registry in &state.cli_registries {
+        routing::lexical(registry)?;
+        if !registries.insert(registry) {
+            return Err(AppError::InvalidInput(
+                "Duplicate CLI registry in application state".into(),
+            ));
+        }
+    }
     if state.connections.len() > MAX_CONNECTIONS {
         return Err(AppError::InvalidInput(format!(
             "State contains more than {MAX_CONNECTIONS} connections"
@@ -204,6 +246,7 @@ pub fn validate_persisted_identities(state: &PersistentState) -> AppResult<()> {
 }
 
 pub fn validate_persistent_state(state: &PersistentState) -> AppResult<()> {
+    crate::deployment_presets::validate_presets(&state.deployment_presets)?;
     if state.installation_owner_id.len() != 36
         || uuid::Uuid::parse_str(&state.installation_owner_id).map_or(true, |id| id.is_nil())
     {
@@ -477,6 +520,9 @@ mod tests {
             ownership: Vec::new(),
             resources: Vec::new(),
             resource_bindings: Vec::new(),
+            cli_registries: Vec::new(),
+            environments: Vec::new(),
+            deployment_presets: Vec::new(),
         };
         assert!(validate_persistent_state(&state).is_err());
 

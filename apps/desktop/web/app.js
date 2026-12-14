@@ -16,6 +16,7 @@
   const addConnectionButton = document.querySelector("#add-connection-button");
   const refreshButton = document.querySelector("#refresh-button");
   const importProvidersButton = document.querySelector("#import-providers-button");
+  const deploymentPresetsButton = document.querySelector("#deployment-presets-button");
   const overviewPublishButton = document.querySelector("#overview-publish-button");
   const runtimeLabel = document.querySelector("#runtime-label");
   const runtimeDetail = document.querySelector("#runtime-detail");
@@ -100,28 +101,31 @@
     select.disabled = windowSettingsBusy || data.windowBehavior?.preferencesAvailable !== true || data.windowBehavior?.trayAvailable !== true;
     content.querySelector("[data-window-explanation]").textContent = window.CopilotBYOKManagerCore.windowBehaviorDescription(data, isDesktop);
   }
+  function updateManagerNotice() {
+    const badge = document.querySelector("#manager-update-badge");
+    const notice = document.querySelector("#manager-update-notice");
+    const version = window.CopilotBYOKManagerCore.managerReleaseUrl(data.managerUpdate) && data.managerUpdate.availableVersion;
+    badge.hidden = !version;
+    badge.title = version ? tr("发现新版 v{0}", version) : "";
+    notice.hidden = !version || !data.updateNotice;
+    document.querySelector("#manager-update-announcement").textContent = notice.hidden ? "" : tr("即将安装 v{0} 并重新启动", version);
+  }
   function updateManagerPanel() {
+    updateManagerNotice();
     const panel = content.querySelector("[data-manager-update]");
-    if (panel) panel.innerHTML = window.CopilotBYOKManagerCore.managerUpdate(data.managerUpdate, isDesktop);
+    const preferences = content.querySelector("[data-update-preferences]");
+    if (!panel || !preferences) return;
+    const focus = window.CopilotBYOKManagerUI.capture(content);
+    panel.innerHTML = window.CopilotBYOKManagerCore.managerUpdate(data.managerUpdate, isDesktop, data.updatePreferencesBusy);
+    preferences.innerHTML = window.CopilotBYOKManagerCore.updatePreferences(data);
+    if (!dialogs.active) window.CopilotBYOKManagerUI.restore(content, focus);
   }
-  async function checkManagerUpdate() {
-    if (!isDesktop || ["checking", "updating", "starting"].includes(data.managerUpdate?.status)) return;
-    data.managerUpdate = { status: "checking" };
-    updateManagerPanel();
-    try {
-      const result = await invokeNative("check_manager_update");
-      data.managerUpdate = { status: "done", availableVersion: result.availableVersion, offer: result.offer };
-    } catch {
-      data.managerUpdate = { status: "failed" };
-    }
-    updateManagerPanel();
-  }
-  function applyManagerUpdate() {
+  function applyManagerUpdate(automatic) {
     const update = data.managerUpdate;
     if (!isDesktop || dialogs.active || update?.status !== "done" || !update.offer ||
         !window.CopilotBYOKManagerCore.managerReleaseUrl(update)) return;
     openModal({
-      title: update.offer.install ? tr("安装新版") : tr("一键更新"), subtitle: `CopilotBYOKManager v${update.availableVersion}`, compact: true,
+      title: automatic ? tr("自动更新") : update.offer.install ? tr("安装新版") : tr("一键更新"), subtitle: `CopilotBYOKManager v${update.availableVersion}`, compact: true,
       body: `<p data-manager-update-progress role="status">${tr("正在准备下载新版…")}</p>
         <progress class="manager-update-progress" max="100" aria-label="${tr("新版下载进度")}" hidden></progress>`,
       footer: `<button class="button ghost" data-modal-close>${tr("关闭")}</button>`,
@@ -147,12 +151,13 @@
               }
             });
           }
-          await invokeNative("apply_manager_update", { planId: update.offer.planId });
+          await invokeNative(automatic ? "apply_automatic_manager_update" : "apply_manager_update", { planId: update.offer.planId });
           data.managerUpdate.status = "starting";
           status.textContent = tr("安装程序已启动，完成后将重新打开。");
           bar.hidden = true;
         } catch (error) {
           data.managerUpdate = { ...data.managerUpdate, status: "installFailed", error };
+          if (route !== "about") showToast(window.CopilotBYOKManagerCore.updateError(error), "error");
         } finally {
           unlisten?.();
           updateManagerPanel();
@@ -160,6 +165,7 @@
             dialogs.setBusy(false);
             if (data.managerUpdate.status === "installFailed") closeModal();
           }
+          managerUpdates.tick();
         }
       },
     });
@@ -741,6 +747,8 @@
     updateImportHeader();
     addConnectionButton.hidden = !meta.add;
     addConnectionButton.disabled = Boolean(snapshot.stateRecovery || snapshot.deploymentRecovery);
+    deploymentPresetsButton.hidden = !isDesktop || route !== "connections";
+    deploymentPresetsButton.disabled = Boolean(snapshot.stateRecovery || snapshot.deploymentRecovery);
     overviewPublishButton.hidden = route !== "overview" || !snapshot.connections.some(connection => connection.enabled !== false);
     overviewPublishButton.disabled = Boolean(snapshot.stateRecovery || snapshot.deploymentRecovery);
     const renderers = {
@@ -772,7 +780,13 @@
   }
 
   function renderClients() {
-    return `${workspace.appRows(snapshot, data, isDesktop, expandedAppGroups, clientCard)}
+    const disabled = snapshot.stateRecovery || snapshot.deploymentRecovery ? "disabled" : "";
+    return `${isDesktop ? `<div class="environment-actions">
+      <button class="button small" data-action="register-cli-directory" ${disabled}>${tr("添加 CLI 配置目录")}</button>
+      <button class="button small" data-action="register-dev-container" ${disabled}>${tr("添加容器配置目录")}</button>
+      <button class="button small" data-action="register-ssh-target" ${disabled}>${tr("登记 SSH 目标")}</button>
+      </div>` : ""}
+      ${workspace.appRows(snapshot, data, isDesktop, expandedAppGroups, clientCard)}
       <details class="manager-section" id="installation-details" ${installationExpanded ? "open" : ""}><summary>${tr("安装与更新")}</summary><section id="installation-panel" class="install-panel"></section></details>
       <details class="manager-section" id="account-details" ${accountsExpanded ? "open" : ""}><summary>${tr("登录与账号检查（可选）")}</summary><p class="manager-meta" data-account-load-status></p><section id="account-panel" class="account-panel"></section><button class="button ghost small" data-action="setup-accounts" ${!isDesktop || !data.setup || accountsLoading ? "disabled" : ""}>${tr("记录已核对的账号")}</button><button class="button ghost small" data-action="reload-accounts">${tr("重新检测")}</button></details>
       <section class="manager-section"><h2 id="publication-result-title">${tr("最近配置操作")}</h2>${window.CopilotBYOKManagerManager.lastResult(snapshot, isDesktop)}</section>
@@ -912,6 +926,17 @@
     return event?.type ? dialogs.requestClose() : dialogs.close();
   }
 
+  async function reportPublication(result) {
+    const applied = result.records.filter(item => item.status === "applied").length;
+    const skipped = result.records.filter(item => item.status === "skipped").length;
+    const failed = result.records.filter(item => item.status === "failed").length;
+    closeModal();
+    showToast(tr("{0}{1} 个目标配置已写入{2}{3}。", isDesktop ? "" : tr("模拟 · "), applied, skipped ? tr("，{0} 个未自动处理", skipped) : "", failed ? tr("，{0} 个失败", failed) : ""), failed ? "error" : skipped ? "warning" : "success");
+    await refresh();
+    const heading = content.querySelector("#publication-result-title");
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); heading.scrollIntoView({ block: "nearest" }); }
+  }
+
   function openConnectionForm(connection = null) {
     if (snapshot.stateRecovery || snapshot.deploymentRecovery) {
       showToast(tr("只读恢复期间不能修改连接"), "error");
@@ -933,6 +958,11 @@
         <form id="connection-form" class="form-grid" novalidate>
           <input type="hidden" name="id" value="${escapeHtml(connection?.id ?? "")}" />
           <p id="connection-error" class="inline-error full" role="alert" tabindex="-1" hidden></p>
+          ${connection ? "" : `<div class="form-field full provider-template">
+            <label for="provider-template">${tr("供应商模板")}</label>
+            <div class="provider-template-controls"><select id="provider-template" name="providerTemplate" disabled><option value="">${tr("选择模板（可选）")}</option></select><button type="button" class="button ghost small" data-apply-provider-template disabled>${tr("填入模板")}</button></div>
+            <small data-provider-template-status role="status"></small>
+          </div>`}
           <div class="form-field">
             <label for="connection-name">${tr("名称")}</label>
             <input id="connection-name" name="name" required maxlength="160" value="${escapeHtml(connection?.name ?? "")}" placeholder="${tr("例如：我的供应商")}" />
@@ -943,7 +973,7 @@
           </div>
           <div class="form-field full">
             <label for="base-url">${tr("端点地址")}</label>
-            <input id="base-url" name="baseUrl" type="url" required value="${escapeHtml(connection?.baseUrl ?? "")}" placeholder="https://api.example.com/v1" />
+            <input id="base-url" name="baseUrl" type="url" required aria-describedby="base-url-hint" value="${escapeHtml(connection?.baseUrl ?? "")}" placeholder="https://api.example.com/v1" />
             <small>${tr("使用供应商提供的 API 基址。")}</small>
           </div>
           <div class="form-field full">
@@ -964,7 +994,9 @@
             <div class="manual-model"><input name="manualModelId" data-manual-model-id aria-label="${tr("模型 ID")}" placeholder="${tr("模型 ID")}"><input name="manualModelName" data-manual-model-name aria-label="${tr("显示名称（可选）")}" placeholder="${tr("显示名称（可选）")}"><button class="icon-button bordered" type="button" data-add-manual-model aria-label="${tr("手动添加模型")}">${workspace.icon("plus")}</button></div>
             <p class="inline-error" data-manual-model-error role="alert"></p>
             <div class="editor-models" data-draft-model-list></div>
+            <section class="model-capability-panel" data-capability-panel hidden></section>
           </div>
+          <details class="provider-routes full" data-provider-routes hidden><summary>${tr("各应用的请求地址")} <small data-provider-route-status role="status"></small></summary><dl data-provider-route-list></dl></details>
           <details class="full model-lines-editor"><summary>${tr("批量编辑模型")}</summary><div class="form-field"><label for="models">${tr("模型")}</label><textarea id="models" name="models" required placeholder="model-id | Display Name">${escapeHtml(modelsText)}</textarea><small>${tr("每行一个模型：")}<code>${tr("上游模型 ID | 显示名称")}</code>${tr("，名称可省略。")}</small></div></details>
           <div class="form-field full"><label for="preferred-model">${tr("首选模型")}</label><select id="preferred-model" name="preferredModel"></select><small>${tr("首选模型仅作推荐，发布后请在客户端选择。")}</small></div>
           <details class="connection-advanced full" ${advanced ? "open" : ""}><summary>${tr("高级选项：供应商类型、接口协议与请求头")}</summary><div class="form-grid">
@@ -991,11 +1023,15 @@
           if (options.includes(chosen)) preferred.value = chosen;
         }
         modelsField.addEventListener("input", syncPreferred); syncPreferred();
-        modelDraft = window.CopilotBYOKManagerProviderEditor.mount(root.querySelector("#connection-form"), connection, syncPreferred);
+        modelDraft = window.CopilotBYOKManagerProviderEditor.mount(root.querySelector("#connection-form"), connection, syncPreferred, { invoke, native: isDesktop });
         modelDraft.render();
         const discovery = window.ModelDiscovery.mount(root.querySelector("#connection-form"), { invoke, native: Boolean(window.__TAURI__?.core?.invoke), connection });
-        modalCleanup = () => { discovery.dispose(); modelDraft.dispose(); };
         const form = root.querySelector("#connection-form"), errorPanel = root.querySelector("#connection-error");
+        const templates = window.CopilotBYOKManagerProviderTemplates.mount(form, {
+          invoke, native: isDesktop, surfaceName: clients.surfaceName,
+          onApplied() { discovery.reset(); modelDraft.resetProbe(); updateProtocol(); },
+        });
+        modalCleanup = () => { discovery.dispose(); modelDraft.dispose(); templates.dispose(); };
         for (const field of form.querySelectorAll("input, select, textarea")) {
           const hint = field.parentElement.querySelector(":scope > small");
           if (hint && field.id) { hint.id = `${field.id}-hint`; field.setAttribute("aria-describedby", hint.id); }
@@ -1025,7 +1061,7 @@
           errorPanel.hidden = true;
           try {
             const recommended = String(data.get("preferredModel") ?? ""); data.set("preferredModel", "");
-            const input = parseConnectionForm(data, connection, discovery.discoveredIds);
+            const input = parseConnectionForm(data, connection);
             input.models = window.ModelDiscovery.preferModels(modelDraft.apply(input.models), recommended);
             const saved = await invoke("upsert_connection", { input });
             providerView.selectedId = saved.id; providerView.query = "";
@@ -1054,7 +1090,7 @@
       .join("");
   }
 
-  function parseConnectionForm(data, existing, discoveredIds = new Set()) {
+  function parseConnectionForm(data, existing) {
     function invalid(message, field) { const error = new Error(message); error.field = field; throw error; }
     if (!String(data.get("name") ?? "").trim()) invalid(tr("请填写连接名称。"), "name");
     if (new TextEncoder().encode(String(data.get("name") ?? "")).length > 160) invalid(tr("名称过长，请缩短后重试。"), "name");
@@ -1077,7 +1113,7 @@
         name,
         enabled: existingByModelId[modelId]?.enabled ?? true,
         capabilities: existingByModelId[modelId]?.capabilities ?? {
-          toolCalling: discoveredIds.has(modelId) ? null : true,
+          toolCalling: null,
           vision: null,
           reasoning: null,
           contextWindow: null,
@@ -1207,16 +1243,7 @@
           })),
           selectedIds: targetIds, invoke, native: isDesktop, autoPublish: publishImmediately, mode,
           onClose: () => closeModal(), onError: () => {}, onBusyChange: setDeploymentBusy,
-          async onApplied(result) {
-            const applied = result.records.filter(item => item.status === "applied");
-            const skipped = result.records.filter(item => item.status === "skipped").length;
-            const failed = result.records.filter(item => item.status === "failed").length;
-            closeModal();
-            showToast(tr("{0}{1} 个目标配置已写入{2}{3}。", isDesktop ? "" : tr("模拟 · "), applied.length, skipped ? tr("，{0} 个未自动处理", skipped) : "", failed ? tr("，{0} 个失败", failed) : ""), failed ? "error" : skipped ? "warning" : "success");
-            await refresh();
-            const heading = content.querySelector("#publication-result-title");
-            if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); heading.scrollIntoView({ block: "nearest" }); }
-          },
+          onApplied: reportPublication,
         });
       }
       modalCleanup = () => { closeDeployment(); publicationDialog = false; };
@@ -1313,6 +1340,13 @@
   function openClientGuide(targetId, providerId) {
     const target = snapshot.clients.find(client => client.id === targetId);
     if (!target) return;
+    if (target.environment) {
+      const guidance = target.environment.kind === "remoteSsh" ? tr("在远端客户端中核对配置并手动发布。VS Code 远程窗口的自定义模型使用本机配置文件。")
+        : target.kind === "vs-code-copilot" ? tr("在 VS Code 桌面端选择对应的本机配置文件发布。")
+        : tr("请确认发行版已运行、工具版本可识别，并核对配置文件的访问权限。");
+      openModal({ title: clients.name(target), compact: true, body: `<p>${guidance}</p>`, footer: `<button class="button ghost" data-modal-close>${tr("关闭")}</button>` });
+      return;
+    }
     if (target.kind === "jetbrains-copilot") {
       void openJetBrainsGuide(targetId, providerId).catch(error => showToast(error?.message ?? String(error), "error"));
       return;
@@ -1424,10 +1458,13 @@
     const connection = snapshot?.connections.find((item) => item.id === action.dataset.id);
     switch (action.dataset.action) {
       case "check-manager-update":
-        void checkManagerUpdate();
+        void managerUpdates?.check();
+        break;
+      case "toggle-manager-update":
+        void managerUpdates?.toggle(action.dataset.preference);
         break;
       case "apply-manager-update":
-        applyManagerUpdate();
+        managerUpdates?.install();
         break;
       case "open-manager-release": {
         const url = window.CopilotBYOKManagerCore.managerReleaseUrl(data.managerUpdate);
@@ -1475,7 +1512,42 @@
         void loadEnvironment();
         break;
       }
+      case "register-cli-directory":
+      case "register-dev-container":
+        if (!isDesktop || dialogs.active) break;
+        action.disabled = true;
+        void invokeNative(action.dataset.action === "register-cli-directory" ? "register_cli_directory" : "register_dev_container").then(async added => {
+          if (added) await refresh();
+        }).catch(() => showToast(tr("无法登记该配置目录，请核对访问权限后重试。"), "error"))
+          .finally(() => { if (action.isConnected) action.disabled = false; });
+        break;
+      case "register-ssh-target":
+        if (!isDesktop || dialogs.active) break;
+        openModal({
+          title: tr("登记 SSH 目标"), compact: true,
+          body: `<form id="ssh-target-form"><label for="ssh-alias">${tr("SSH 主机别名")}</label><input id="ssh-alias" name="alias" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*"></form>`,
+          footer: `<button class="button primary" form="ssh-target-form" type="submit">${tr("保存")}</button>`,
+          onOpen(root) {
+            root.querySelector("form").addEventListener("submit", async event => {
+              event.preventDefault();
+              if (dialogs.busy) return;
+              dialogs.setBusy(true);
+              try {
+                await invokeNative("register_remote_ssh", { alias: event.target.elements.alias.value });
+                closeModal();
+                await refresh();
+              } catch {
+                showToast(tr("无法登记 SSH 目标，请核对主机别名。"), "error");
+              } finally {
+                dialogs.setBusy(false);
+              }
+            });
+          },
+        });
+        break;
       case "reload-accounts": void loadAccounts(); break;
+      case "export-config-bundle": configTransfer.writeBundle(); break;
+      case "import-config-bundle": configTransfer.readBundle(); break;
       case "view-planned-features":
         openModal({ title: tr("未推出功能记录"), body: window.CopilotBYOKManagerCore.planned(), footer: `<button class="button ghost" data-modal-close>${tr("关闭")}</button>` });
         break;
@@ -1596,6 +1668,15 @@
     if (!importProvidersButton.disabled && !dialogs.active && !deploymentCleanup?.busy && workspace.canExtract(snapshot, data, isDesktop)) providerImport.open();
   });
   addConnectionButton.addEventListener("click", () => openConnectionForm());
+  const deploymentPresets = window.CopilotBYOKManagerDeploymentPresets.create({
+    invoke, openModal, closeModal, setBusy: value => dialogs.setBusy(value),
+    snapshot: () => snapshot, reportPublication,
+  });
+  deploymentPresetsButton.addEventListener("click", deploymentPresets.open);
+  const configTransfer = window.CopilotBYOKManagerConfigTransfer.create({
+    invoke, openModal, closeModal, setBusy: value => dialogs.setBusy(value),
+    snapshot: () => snapshot, refresh,
+  });
   overviewPublishButton.addEventListener("click", () => {
     openDeployment();
   });
@@ -1641,6 +1722,7 @@
     languageSelect.value = i18n.locale();
     if (result.changed) toastRoot.replaceChildren();
     setRuntimeState();
+    updateManagerNotice();
     render();
     void syncTrayLocale();
     if (!result.persisted) showToast(tr("语言偏好无法保存，下次启动将按系统语言选择。"), "warning");
@@ -1698,4 +1780,20 @@
   }).catch(() => {});
   void syncTrayLocale();
   refresh();
+  const managerUpdates = isDesktop ? window.CopilotBYOKManagerUpdates.create({
+    data, invoke: invokeNative, render: updateManagerPanel, apply: applyManagerUpdate,
+    saveFailed: () => showToast(tr("更新设置未保存，请稍后重试。"), "error"),
+    idle: () => snapshot && !snapshot.stateRecovery && !snapshot.deploymentRecovery && !data.errors.dashboard &&
+      !loading && !windowSettingsBusy && !dialogs.active && !dialogs.busy && !deploymentCleanup &&
+      !environmentLoading && !accountsLoading && !window.CopilotBYOKManagerInstaller.busy &&
+      !window.CopilotBYOKManagerInstaller.checking && !content.querySelector("#inline-deployment"),
+  }) : null;
+  if (managerUpdates) {
+    document.querySelector("#manager-update-later").addEventListener("click", managerUpdates.defer);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) managerUpdates.tick(); });
+    for (const event of ["pointerdown", "keydown", "wheel"]) {
+      document.addEventListener(event, managerUpdates.activity, { capture: true, passive: true });
+    }
+    void managerUpdates.start();
+  }
 })();

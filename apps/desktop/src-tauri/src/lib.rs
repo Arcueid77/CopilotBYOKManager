@@ -2,8 +2,10 @@ mod account;
 pub mod adapters;
 mod app_sync;
 mod commands;
+mod config_transfer;
 pub mod decimal;
 pub mod deployment;
+mod deployment_presets;
 pub mod domain;
 pub mod error;
 mod fingerprint;
@@ -18,6 +20,7 @@ mod native_process;
 mod platform;
 mod provider_import;
 mod provider_management;
+mod provider_templates;
 mod redact;
 mod resources;
 mod safe_file;
@@ -25,6 +28,7 @@ mod safe_io;
 mod secrets;
 mod setup;
 mod state;
+mod target_registration;
 #[cfg(feature = "local-e2e")]
 mod test_support;
 pub mod transaction;
@@ -139,6 +143,9 @@ pub fn run() {
             window_shell::set_close_action,
             window_shell::set_tray_locale,
             commands::get_dashboard,
+            target_registration::register_cli_directory,
+            target_registration::register_dev_container,
+            target_registration::register_remote_ssh,
             provider_import::get_provider_import_availability,
             provider_import::preview_provider_import,
             provider_import::apply_provider_import,
@@ -163,8 +170,11 @@ pub fn run() {
             commands::get_installation_status,
             commands::preview_install,
             commands::preview_official_app_install,
+            manager_update::preferences::get_manager_update_preferences,
+            manager_update::preferences::set_manager_update_preference,
             manager_update::check_manager_update,
             manager_update::apply_manager_update,
+            manager_update::apply_automatic_manager_update,
             commands::apply_install_plan,
             commands::get_install_runs,
             commands::cancel_install_run,
@@ -182,6 +192,19 @@ pub fn run() {
             commands::upsert_connection,
             commands::set_connection_enabled,
             model_discovery::discover_connection_models,
+            model_discovery::probe::probe_connection_model,
+            provider_templates::get_provider_templates,
+            provider_templates::describe_provider_routes,
+            deployment_presets::get_deployment_presets,
+            deployment_presets::save_deployment_preset,
+            deployment_presets::delete_deployment_preset,
+            deployment_presets::preview_deployment_preset,
+            deployment_presets::apply_deployment_preset,
+            deployment_presets::discard_deployment_preset,
+            config_transfer::export_config_bundle,
+            config_transfer::preview_config_bundle,
+            config_transfer::apply_config_bundle,
+            config_transfer::discard_config_bundle,
             commands::delete_connection,
             commands::preview_deployment,
             commands::discard_deployment_preview,
