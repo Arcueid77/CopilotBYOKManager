@@ -18,10 +18,10 @@ v0.5.0 覆盖供应商模板、模型探测、发布方案、加密迁移、开�
 | --- | --- | --- |
 | 开发 / dry-run | Actions 临时测试附件，不创建 Release | 版本、锁文件、源码检查、所选平台构建和附件校验通过 |
 | Draft `vX.Y.Z` | 私有发布草稿，不公开 | 固定 tag/SHA 的 Windows、macOS、Linux 自动检查、构建和产物验证通过 |
-| 公开 v0.4 候选 | GitHub Pre-release，不设为 Latest | 自动检查通过，下载核验 Draft 原始文件，维护者已授权 publish，无未解决 P0/P1 |
+| 公开候选版 | GitHub Pre-release，不设为 Latest | 自动检查通过，下载核验 Draft 原始文件，维护者已授权 publish，无未解决 P0/P1 |
 | 扩大推广 / 稳定承诺 | 独立维护者决定 | G8 完成；不是当前流水线自动执行的操作 |
 
-发布标签严格采用 `vX.Y.Z`，本次候选标签为 `v0.4.2`。候选状态由 GitHub Pre-release 表达。修复已公开版本时递增版本，并为新版生成附件。
+发布标签严格采用 `vX.Y.Z`，本次候选标签为 `v0.5.0`。候选状态由 GitHub Pre-release 表达。修复已公开版本时递增版本，并为新版生成附件。
 
 正式产物包括 Windows x64 current-user NSIS Setup、macOS Universal DMG、Linux x64 DEB、`SHA256SUMS.txt`、源码及工具链元数据和发布说明。Windows standalone ZIP 可选。
 
