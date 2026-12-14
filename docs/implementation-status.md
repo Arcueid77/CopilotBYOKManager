@@ -6,7 +6,7 @@ Updated 2026-12-14 for opt-in manager updates. The [specification §21](mvp-impl
 
 Scheduled checks and installation are independent preferences in the [manager update flow](architecture.md#manager-updates). The running Windows x64 installation can reuse the native one-shot setup plan after either kind of check. The shell defers installation while a draft, review or recovery is open.
 
-The local 0.5.0 build passed 413 Rust tests, 123 web tests, 30 release tests and 40 browser scenarios. Three isolated Windows launches against a loopback release fixture verified default-off behavior, restart persistence, overdue checks and rate-limit handling. The browser fixture simulated setup handoff and verification failure. Installing an upgrade and relaunching on a clean Windows installation remain open.
+The local 0.5.0 build passed 413 Rust tests, 123 web tests, 31 release tests and 40 browser scenarios. The release tests cover both relative paths seen in Debian package listings. Three isolated Windows launches against a loopback release fixture verified default-off behavior, restart persistence, overdue checks and rate-limit handling. The browser fixture simulated setup handoff and verification failure. Installing an upgrade and relaunching on a clean Windows installation remain open.
 
 Windows NativeCore run `release-050-core-6` passed 20 core cases and skipped 14 deferred cases. The updated suite uses the visible language and model controls and checks that a locally edited VS Code target needs explicit selection and overwrite confirmation. It also verifies that removing a provider outside the manager leaves a reviewable binding with no observed models. The suite used isolated files, fake accounts and simulated installers.
 

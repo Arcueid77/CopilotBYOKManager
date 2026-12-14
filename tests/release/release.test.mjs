@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkReleaseVersion, ROOT } from '../../scripts/check-release-version.mjs';
 import { APPLE_SECRET_NAMES, RELEASE_PLATFORMS, assetNames, releaseRequest, requireAppleCredentials } from '../../scripts/release-policy.mjs';
-import { assembleRelease, assertLinuxExecutable, assertWindowsGuiApplication, fileDigest, peArchitecture, verifyReleaseDirectory } from '../../scripts/release-artifacts.mjs';
+import { assembleRelease, assertDebianApplication, assertLinuxExecutable, assertWindowsGuiApplication, fileDigest, peArchitecture, verifyReleaseDirectory } from '../../scripts/release-artifacts.mjs';
 import { findRelease, findCreatedRelease, publishRelease } from '../../scripts/publish-release.mjs';
 import { recoverySource } from '../../scripts/recover-release.mjs';
 import Ajv from 'ajv';
@@ -39,6 +39,18 @@ function editPlatform(config, target, edit) {
   const file = path.join(config.input, target, 'platform.json');
   const value = JSON.parse(readFileSync(file, 'utf8')); edit(value); writeFileSync(file, JSON.stringify(value));
 }
+
+test('DEB payload allows both relative path spellings and requires one regular manager executable', () => {
+  const entry = '-rwxr-xr-x 0/0        28627336 2026-12-14 12:25 usr/bin/copilot-byok-manager';
+  const dotted = entry.replace('usr/', './usr/');
+  assertDebianApplication('drwxr-xr-x 0/0  0 2026-12-14 12:25 usr/bin\n' + entry + '\n');
+  assertDebianApplication(dotted + '\r\n');
+  for (const invalid of [entry + '\n' + dotted, entry + '.old', entry.replace('usr/', '../usr/'),
+    entry.replace('usr/', 'other/usr/'), entry.replace('28627336', '0'), entry.replace('-rwxr-xr-x', '-rw-r--r--'),
+    entry.replace('-rwxr-xr-x', 'lrwxrwxrwx') + ' -> ../other']) {
+    assert.throws(() => assertDebianApplication(invalid));
+  }
+});
 
 test('Linux release assets require a verified x64 ELF and exact Debian artifact set', t => {
   const config = fixture(t, 'dry-run', 'linux');

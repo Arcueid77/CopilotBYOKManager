@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { ROOT, checkReleaseVersion } from './check-release-version.mjs';
 import { assetNames } from './release-policy.mjs';
-import { assertLinuxExecutable, fileDigest } from './release-artifacts.mjs';
+import { assertDebianApplication, assertLinuxExecutable, fileDigest } from './release-artifacts.mjs';
 
 const command = (file, args, options = {}) => (execFileSync(file, args, {
   cwd: ROOT, encoding: 'utf8', ...options
@@ -36,7 +36,7 @@ function build() {
   const deb = path.join(debDirectory, packages[0]);
   assert.equal(command('dpkg-deb', ['--field', deb, 'Version']), version);
   assert.equal(command('dpkg-deb', ['--field', deb, 'Architecture']), 'amd64');
-  assert.match(command('dpkg-deb', ['--contents', deb]), /\.\/usr\/bin\/copilot-byok-manager(?:\r?\n|$)/m);
+  assertDebianApplication(command('dpkg-deb', ['--contents', deb], { env: { ...process.env, LC_ALL: 'C' } }));
   assert.equal(command('git', ['rev-parse', 'HEAD']), commit);
   if (!dirty) assert.equal(status(), '', 'Package build changed tracked source');
   const file = path.join(output, assetNames(version, mode === 'dry-run').linux);

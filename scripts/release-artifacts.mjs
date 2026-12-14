@@ -48,6 +48,17 @@ export function assertLinuxExecutable(file) {
   assert.equal(bytes.readUInt16LE(18), 62, 'Linux payload must be x86-64');
 }
 
+export function assertDebianApplication(listing) {
+  // dpkg-deb --contents preserves the archive's optional leading "./".
+  const entries = listing.split(/\r?\n/).map(line => line.split(/\s+/))
+    .filter(fields => fields[5]?.replace(/^\.\//, '') === 'usr/bin/copilot-byok-manager');
+  assert.equal(entries.length, 1, 'Expected one manager in usr/bin');
+  const [entry] = entries;
+  assert.equal(entry.length, 6, 'Expected a regular application path');
+  assert.match(entry[0], /^-rwxr-xr-x$/, 'Expected a regular executable in usr/bin');
+  assert.match(entry[2], /^[1-9]\d*$/, 'Empty manager executable');
+}
+
 export function validatePlatformMetadata(metadata, { version, sha, mode, platform }) {
   assert.equal(metadata.schema, 1);
   assert.equal(metadata.version, version, 'Artifact version mismatch');
