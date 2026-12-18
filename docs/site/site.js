@@ -62,8 +62,8 @@
     for (const panel of panels) {
       const path = 'site/' + panel.id + translate('-en.webp', '-zh.webp');
       panel.querySelector('a').href = path;
-      panel.querySelector('img').src = path;
     }
+    loadScreenshot();
     get('.command span').textContent = '';
     showRelease();
   }
@@ -169,6 +169,12 @@
     copyTimer = setTimeout(() => { status.textContent = ''; }, 3000);
   });
 
+  function loadScreenshot() {
+    const shot = panels[selected].querySelector('.shot');
+    const image = shot.querySelector('img');
+    if (image.src !== shot.href) image.src = shot.href;
+  }
+
   function selectTab(index, focus = false) {
     selected = (index + tabs.length) % tabs.length;
     tabs.forEach((tab, i) => {
@@ -176,7 +182,10 @@
       tab.tabIndex = i === selected ? 0 : -1;
       panels[i].hidden = i !== selected;
     });
-    if (focus) tabs[selected].focus({ preventScroll: true });
+    if (focus) {
+      loadScreenshot();
+      tabs[selected].focus({ preventScroll: true });
+    }
   }
 
   const list = get('.tabs');
@@ -193,7 +202,7 @@
     panels[i].setAttribute('aria-labelledby', tab.id);
     tab.addEventListener('click', event => {
       event.preventDefault();
-      selectTab(i);
+      selectTab(i, true);
     });
     tab.addEventListener('keydown', event => {
       const index = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1,
