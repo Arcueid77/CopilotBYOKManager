@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CopilotBYOKManager — One setup for four GitHub Copilot clients</title>
+  <meta name="description" content="Bring your own API key to GitHub Copilot. Manage providers and models locally for VS Code, JetBrains, Copilot CLI and Copilot App. Download for Windows, macOS or Linux.">
+  <link rel="canonical" href="https://arcueid77.github.io/CopilotBYOKManager/">
+  <meta name="theme-color" content="#ffffff">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="CopilotBYOKManager">
+  <meta property="og:title" content="CopilotBYOKManager — One setup for four GitHub Copilot clients">
+  <meta property="og:description" content="Bring your own API key to GitHub Copilot. Manage providers and models locally for VS Code, JetBrains, Copilot CLI and Copilot App.">
+  <meta property="og:url" content="https://arcueid77.github.io/CopilotBYOKManager/">
+  <meta property="og:image" content="https://arcueid77.github.io/CopilotBYOKManager/site/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="CopilotBYOKManager connects one blue key to four Copilot clients">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="CopilotBYOKManager — One setup for four GitHub Copilot clients">
+  <meta name="twitter:description" content="Bring your own API key to VS Code, JetBrains, Copilot CLI and Copilot App.">
+  <meta name="twitter:image" content="https://arcueid77.github.io/CopilotBYOKManager/site/share.png">
+  <meta name="twitter:image:alt" content="CopilotBYOKManager connects one blue key to four Copilot clients">
+  <link rel="icon" type="image/png" href="site/icon.png">
+  <link rel="apple-touch-icon" href="site/icon.png">
+  <link rel="preload" href="site/geist.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site/site.css">
+  <script src="site/site.js" defer></script>
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"CopilotBYOKManager",
+     "applicationCategory":"DeveloperApplication","operatingSystem":"Windows 11, macOS 15+, Linux",
+     "url":"https://arcueid77.github.io/CopilotBYOKManager/","inLanguage":["en","zh-CN"],
+     "license":"https://github.com/Arcueid77/CopilotBYOKManager/blob/main/LICENSE",
+     "downloadUrl":"https://github.com/Arcueid77/CopilotBYOKManager/releases"}
+  </script>
+</head>
+<body id="top" data-tag="" data-channel="">
+  <a class="skip" href="#main" data-zh="跳到主要内容">Skip to content</a>
+  <header id="header">
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="site/icon.png" width="38" height="38" alt="">CopilotBYOKManager</a>
+      <nav id="navigation" aria-label="Main navigation" data-label="主导航">
+        <a href="#features" data-zh="功能预览">Features</a>
+        <a href="#start" data-zh="快速开始">Quick start</a>
+        <a href="#downloads" data-zh="下载">Download</a>
+        <a href="#faq" data-zh="常见问题">FAQ</a>
+        <a data-guide href="https://github.com/Arcueid77/CopilotBYOKManager/blob/main/docs/user-guide.md"><span data-zh="使用文档">Docs</span><svg aria-hidden="true"><use href="site/symbols.svg#external"/></svg></a>
+        <a class="mobile-git" href="https://github.com/Arcueid77/CopilotBYOKManager"><svg aria-hidden="true"><use href="site/symbols.svg#github"/></svg> GitHub</a>
+      </nav>
+      <div class="actions">
+        <details class="language enhanced">
+          <summary><span class="sr-only" data-zh="选择语言">Language</span><svg aria-hidden="true"><use href="site/symbols.svg#globe"/></svg><span data-zh="中文">EN</span><svg aria-hidden="true"><use href="site/symbols.svg#down"/></svg></summary>
+          <div class="choices">
+            <button data-language="zh" lang="zh-CN">简体中文</button>
+            <button data-language="en" lang="en">English</button>
+            <button data-language="auto" data-zh="跟随浏览器">Use browser language</button>
+          </div>
+        </details>
+        <a class="git" href="https://github.com/Arcueid77/CopilotBYOKManager"><svg aria-hidden="true"><use href="site/symbols.svg#github"/></svg> GitHub</a>
+        <button class="burger enhanced" aria-controls="navigation" aria-expanded="false" aria-label="Menu" data-label="菜单"><svg aria-hidden="true"><use href="site/symbols.svg#menu"/></svg><svg aria-hidden="true"><use href="site/symbols.svg#close"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap">
+      <div class="pitch">
+        <a class="version" data-release href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><i></i><strong data-version></strong><span data-channel-text data-zh="版本记录">Release notes</span><svg aria-hidden="true"><use href="site/symbols.svg#right"/></svg></a>
+        <h1><span data-zh="一次配置">One setup.</span><br><span data-zh="四端共用">Four clients</span><i aria-hidden="true"></i></h1>
+        <p class="lead" data-zh="集中管理自己的 API 密钥、端点和模型，按需发布到各个 GitHub Copilot 客户端。">Bring your own API key to GitHub Copilot. Set up your provider and models once, then choose which apps to configure.</p>
+        <div class="ctas">
+          <a class="button primary" id="main-download" href="#downloads"><svg aria-hidden="true"><use href="site/symbols.svg#download"/></svg><span data-zh="下载桌面版">Download</span></a>
+          <a class="button" href="#features"><svg aria-hidden="true"><use href="site/symbols.svg#overview"/></svg><span data-zh="功能预览">Product tour</span></a>
+        </div>
+        <div class="trust">
+          <a class="other" href="#downloads" hidden><span data-zh="其他下载选项">All downloads</span><svg aria-hidden="true"><use href="site/symbols.svg#down"/></svg></a>
+          <span><svg aria-hidden="true"><use href="site/symbols.svg#lock"/></svg><span data-zh="本地管理">Local first</span></span>
+          <a href="https://github.com/Arcueid77/CopilotBYOKManager/blob/main/LICENSE"><svg aria-hidden="true"><use href="site/symbols.svg#code"/></svg><span data-zh="MIT 开源">MIT licensed</span></a>
+        </div>
+      </div>
+      <div class="machine">
+        <img src="site/hub.webp" srcset="site/hub-small.webp 800w, site/hub.webp 1448w" sizes="(max-width: 760px) 94vw, (max-width: 1390px) 51vw, 720px" width="1448" height="1086" alt="One blue key connected to four client keys" data-alt="一枚蓝色钥匙键连接四个客户端按键" fetchpriority="high">
+      </div>
+    </section>
+    <div class="clients wrap">
+      <span data-zh="支持的客户端">Works with</span>
+      <ul>
+        <li><svg aria-hidden="true"><use href="site/symbols.svg#vscode"/></svg> VS Code</li>
+        <li><svg aria-hidden="true"><use href="site/symbols.svg#jetbrains"/></svg> JetBrains</li>
+        <li><svg aria-hidden="true"><use href="site/symbols.svg#terminal"/></svg> Copilot CLI</li>
+        <li><svg aria-hidden="true"><use href="site/symbols.svg#copilot"/></svg> Copilot App</li>
+      </ul>
+    </div>
+
+    <section id="features" class="tour">
+      <div class="wrap showcase">
+        <div class="tour-info">
+          <h2 id="tour-title" data-zh="功能预览">Product tour</h2>
+          <div class="tabs" aria-labelledby="tour-title">
+            <a href="#overview"><svg aria-hidden="true"><use href="site/symbols.svg#overview"/></svg><span data-zh="配置总览">Overview</span></a>
+            <a href="#providers"><svg aria-hidden="true"><use href="site/symbols.svg#key"/></svg><span data-zh="供应商管理">Providers</span></a>
+            <a href="#publish"><svg aria-hidden="true"><use href="site/symbols.svg#publish"/></svg><span data-zh="多端发布">Publishing</span></a>
+            <a href="#presets"><svg aria-hidden="true"><use href="site/symbols.svg#sliders"/></svg><span data-zh="发布方案">Presets</span></a>
+            <a href="#transfer"><svg aria-hidden="true"><use href="site/symbols.svg#transfer"/></svg><span data-zh="加密迁移">Transfer</span></a>
+          </div>
+        </div>
+        <div class="panels">
+          <div class="panel" id="overview">
+            <figure>
+              <a class="shot" href="site/overview-en.webp" aria-label="Enlarge screenshot" data-label="放大截图">
+                <img loading="lazy" width="1920" height="1254" src="site/overview-en.webp" alt="Current providers and model counts for each app in Overview" data-alt="总览中各应用当前使用的供应商和模型数量">
+                <span><svg aria-hidden="true"><use href="site/symbols.svg#expand"/></svg></span>
+              </a>
+              <figcaption data-zh="查看各客户端正在使用的供应商和模型，找出还需复核的配置。">See which models each client has and which configurations need your attention.</figcaption>
+            </figure>
+          </div>
+          <div class="panel" id="providers">
+            <figure>
+              <a class="shot" href="site/providers-en.webp" aria-label="Enlarge screenshot" data-label="放大截图">
+                <img loading="lazy" width="1920" height="1254" src="site/providers-en.webp" alt="Provider details with a saved endpoint and a recommended model" data-alt="供应商详情中的端点和推荐模型">
+                <span><svg aria-hidden="true"><use href="site/symbols.svg#expand"/></svg></span>
+              </a>
+              <figcaption data-zh="从八种模板开始，或提取已有配置。获取模型列表，再选出常用模型。">Start with one of eight templates or reuse a client’s settings. Fetch models and pick a favorite.</figcaption>
+            </figure>
+          </div>
+          <div class="panel" id="publish">
+            <figure>
+              <a class="shot" href="site/publish-en.webp" aria-label="Enlarge screenshot" data-label="放大截图">
+                <img loading="lazy" width="1920" height="1254" src="site/publish-en.webp" alt="Selected VS Code, CLI and JetBrains targets in the publication dialog" data-alt="发布窗口中勾选的 VS Code、CLI 和 JetBrains 实例">
+                <span><svg aria-hidden="true"><use href="site/symbols.svg#expand"/></svg></span>
+              </a>
+              <figcaption data-zh="按应用和配置档案选择发布目标。先看变更，覆盖本地修改前再确认。">Choose individual apps and profiles. Review changes before publishing and confirm any local overrides.</figcaption>
+            </figure>
+          </div>
+          <div class="panel" id="presets">
+            <figure>
+              <a class="shot" href="site/presets-en.webp" aria-label="Enlarge screenshot" data-label="放大截图">
+                <img loading="lazy" width="1920" height="1254" src="site/presets-en.webp" alt="A preset grouping two providers with VS Code and the CLI" data-alt="将两个供应商与 VS Code、CLI 组合在一起的发布方案">
+                <span><svg aria-hidden="true"><use href="site/symbols.svg#expand"/></svg></span>
+              </a>
+              <figcaption data-zh="把供应商、模型和应用存成方案。工作和个人项目各用一套，切换时统一复核。">Save a combination of providers, models and apps for work or personal projects. Review the whole set together.</figcaption>
+            </figure>
+          </div>
+          <div class="panel" id="transfer">
+            <figure>
+              <a class="shot" href="site/transfer-en.webp" aria-label="Enlarge screenshot" data-label="放大截图">
+                <img loading="lazy" width="1920" height="1254" src="site/transfer-en.webp" alt="Export dialog with providers selected and API keys unchecked" data-alt="配置导出窗口中已选供应商，密钥默认未勾选">
+                <span><svg aria-hidden="true"><use href="site/symbols.svg#expand"/></svg></span>
+              </a>
+              <figcaption data-zh="用口令加密的文件把供应商和方案带到新电脑。由你选择要带走的密钥。">Move providers and presets to another computer in a passphrase-protected file. Choose which keys to include.</figcaption>
+            </figure>
+          </div>
+          <small data-zh="界面截图使用示例数据">Screenshots use sample data</small>
+        </div>
+      </div>
+    </section>
+
+    <section id="start" class="wrap split">
+      <div>
+        <h2 data-zh="快速开始">Quick start</h2>
+        <a class="inline" data-guide href="https://github.com/Arcueid77/CopilotBYOKManager/blob/main/docs/user-guide.md"><span data-zh="阅读使用手册">Read the user guide</span><svg aria-hidden="true"><use href="site/symbols.svg#external"/></svg></a>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3 data-zh="添加供应商">Add a provider</h3>
+          <p data-zh="在「供应商」选模板，填写端点和 API 密钥。已有配置可以从「应用」提取。">Pick a template in Providers and enter your endpoint and API key. Already set up? Extract an existing provider from Apps.</p>
+        </li>
+        <li>
+          <h3 data-zh="选择模型并发布">Pick models and publish</h3>
+          <p data-zh="获取模型列表或填写模型 ID，保存后点「发布配置」。确认目标和变更。Copilot App 默认按指引手动配置。">Fetch the catalog or enter model IDs. Save, then select Publish configuration. Review the targets and changes. Copilot App uses manual setup by default.</p>
+        </li>
+        <li>
+          <h3 data-zh="在客户端选用模型">Choose the model in your client</h3>
+          <p data-zh="按提示重启客户端并登录，在模型选择器中选用模型。CLI 可用 /model 切换。测试请求可能产生费用。">Restart and sign in as prompted. Use the model picker, or /model in Copilot CLI. Your provider may charge for test requests.</p>
+        </li>
+      </ol>
+    </section>
+    <section id="downloads" class="downloads">
+      <div class="wrap split">
+        <div>
+          <h2 data-zh="下载桌面版">Download</h2>
+          <a class="inline" data-release href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><b data-version></b><span data-channel-text data-zh="查看发布包">View releases</span><svg aria-hidden="true"><use href="site/symbols.svg#external"/></svg></a>
+          <p data-zh="在发布页查看更新记录和 SHA256SUMS.txt，安装前可核对文件校验值。">Find the release notes and SHA256SUMS.txt on GitHub to verify your download.</p>
+          <a class="inline" href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><span data-zh="所有版本">All releases</span><svg aria-hidden="true"><use href="site/symbols.svg#forward"/></svg></a>
+        </div>
+        <ul class="platforms">
+          <li id="windows">
+            <svg aria-hidden="true"><use href="site/symbols.svg#windows"/></svg>
+            <div>
+              <h3>Windows</h3>
+              <p data-zh="Windows 11 x64。安装版按当前用户安装，按需下载 WebView2。免安装版需已有 WebView2。">Windows 11 x64. Setup installs for your user and downloads WebView2 if needed. The ZIP requires WebView2.</p>
+              <div class="builds">
+                <a data-package="windows-x64-setup.exe" href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><svg aria-hidden="true"><use href="site/symbols.svg#download"/></svg><span data-zh="安装版 .exe">Setup .exe</span></a>
+                <a data-package="windows-x64-standalone.zip" href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><svg aria-hidden="true"><use href="site/symbols.svg#download"/></svg><span data-zh="免安装版 .zip">Standalone .zip</span></a>
+              </div>
+            </div>
+          </li>
+          <li id="mac">
+            <svg aria-hidden="true"><use href="site/symbols.svg#mac"/></svg>
+            <div>
+              <h3>macOS</h3>
+              <p data-zh="macOS 15 或更高版本，支持 Apple 芯片和 Intel。打开 DMG，将应用拖入「应用程序」。">macOS 15 or later, Apple silicon and Intel. Open the DMG and drag the app to Applications.</p>
+              <div class="builds"><a data-package="macos-universal.dmg" href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><svg aria-hidden="true"><use href="site/symbols.svg#download"/></svg> Universal .dmg</a></div>
+            </div>
+          </li>
+          <li id="linux">
+            <svg aria-hidden="true"><use href="site/symbols.svg#terminal"/></svg>
+            <div>
+              <h3>Linux</h3>
+              <p data-zh="x64，基于 Ubuntu 22.04 构建。可用软件包安装器打开 DEB。">x64, built on Ubuntu 22.04. Open the DEB with your package installer.</p>
+              <div class="builds"><a data-package="linux-x64.deb" href="https://github.com/Arcueid77/CopilotBYOKManager/releases"><svg aria-hidden="true"><use href="site/symbols.svg#download"/></svg> Linux .deb</a></div>
+              <p class="command-hint" hidden data-zh="也可以在下载目录中执行">Or run this in the download folder</p>
+              <div class="command" hidden>
+                <code></code>
+                <button id="copy" aria-label="Copy installation command" data-label="复制安装命令"><svg aria-hidden="true"><use href="site/symbols.svg#copy"/></svg></button>
+                <span role="status"></span>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wrap split" id="faq">
+      <div>
+        <h2 data-zh="常见问题">FAQ</h2>
+        <a class="inline" href="https://github.com/Arcueid77/CopilotBYOKManager/issues"><span data-zh="反馈问题">Report an issue</span><svg aria-hidden="true"><use href="site/symbols.svg#external"/></svg></a>
+      </div>
+      <div class="answers">
+        <details>
+          <summary><span data-zh="使用自己的模型需要什么？">What do I need to use my own models?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="准备兼容的供应商端点和所需的 API 密钥。你需要对目标配置有写入权限，并在各客户端具备 Copilot 使用权限，按提示分别登录。模型调用按供应商规则计费。">Bring a compatible provider endpoint and an API key if required. You’ll need permission to write each target configuration and access to Copilot in each client. Sign in separately wherever required. Model usage is billed by your provider.</p>
+        </details>
+        <details>
+          <summary><span data-zh="哪些客户端支持自动写入？">Which clients support automatic configuration?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="支持 VS Code 稳定版 1.122+ 或 Insiders 1.121+、Copilot CLI 1.0.83+，以及配置格式兼容的 JetBrains GitHub Copilot 稳定版插件 1.13.0+。发布前可在预览中查看各实例的兼容情况。">Use VS Code Stable 1.122+ or Insiders 1.121+, Copilot CLI 1.0.83+, or a compatible stable GitHub Copilot plugin for JetBrains 1.13.0+. Check each target in the preview for protocol and format compatibility.</p>
+        </details>
+        <details>
+          <summary><span data-zh="Copilot App 如何同步？">How does Copilot App sync work?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="默认按指引手动配置。使用存储格式兼容的 Windows x64 官方客户端时，可开启实验性同步。写入前需要确认供应商范围，密钥可能以明文出现在 App 数据库、日志和备份中。">Manual setup is the default. Experimental sync is available on official Windows x64 builds with compatible storage. Choose the providers and confirm the scope before writing. Keys may appear in plaintext in the App database, logs and backups.</p>
+        </details>
+        <details>
+          <summary><span data-zh="密钥保存在哪里？">Where are my keys stored?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="管理器把供应商密钥保存在系统凭据库中，部分客户端要求在本地配置文件中写入明文密钥。提取时由你决定是否导入密钥。登录凭据和对话保留在原客户端。">The manager saves provider keys in your operating system’s credential store. Some clients need a plaintext copy in local configuration files. Extraction only imports keys you approve. Client login tokens and conversations stay with the client.</p>
+        </details>
+        <details>
+          <summary><span data-zh="发布后可以撤销吗？">Can I undo a change?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="在发布记录中可撤销受管理的配置项。写入中断后，恢复流程会先核对当前配置。遇到本地修改时，请先复核差异。">Review the publication history to revoke managed entries. If a write is interrupted, recovery checks the current configuration before restoring a snapshot. Review local edits before replacing them.</p>
+        </details>
+        <details>
+          <summary><span data-zh="如何更新或卸载？">How do I update or uninstall?</span><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></summary>
+          <p data-zh="在「关于」开启更新检查，检查范围包含预发布版。Windows x64 安装版可选自动安装，其他版本可下载新包。卸载前先撤销想移除的客户端配置，再用系统卸载程序移除，或删除免安装目录、Mac 应用。">In About, enable update checks to include pre-releases. Windows x64 Setup users can opt into automatic installation. For other packages, download the new build. Before uninstalling, revoke any client entries you want removed. Use your system uninstaller, or remove the standalone folder or Mac app.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap foot">
+      <a class="brand" href="#top"><img src="site/icon.png" width="32" height="32" alt="">CopilotBYOKManager</a>
+      <a href="https://github.com/Arcueid77/CopilotBYOKManager"><svg aria-hidden="true"><use href="site/symbols.svg#github"/></svg> GitHub</a>
+      <a data-guide href="https://github.com/Arcueid77/CopilotBYOKManager/blob/main/docs/user-guide.md" data-zh="使用文档">Docs</a>
+      <a href="https://github.com/Arcueid77/CopilotBYOKManager/releases" data-zh="更新记录">Changelog</a>
+      <a href="https://github.com/Arcueid77/CopilotBYOKManager/issues" data-zh="问题反馈">Issues</a>
+      <a href="https://github.com/Arcueid77/CopilotBYOKManager/blob/main/LICENSE" data-zh="MIT 许可证">MIT License</a>
+      <a href="#top" data-zh="返回顶部 ↑">Back to top ↑</a>
+    </div>
+  </footer>
+  <dialog aria-labelledby="preview-title">
+    <div class="controls">
+      <strong id="preview-title"></strong>
+      <button id="smaller" aria-label="Zoom out" data-label="缩小"><svg aria-hidden="true"><use href="site/symbols.svg#minus"/></svg></button>
+      <button id="larger" aria-label="Zoom in" data-label="放大"><svg aria-hidden="true"><use href="site/symbols.svg#plus"/></svg></button>
+      <button id="dismiss" autofocus aria-label="Close preview" data-label="关闭预览"><svg aria-hidden="true"><use href="site/symbols.svg#close"/></svg></button>
+    </div>
+    <div class="viewer" tabindex="0"><img width="1920" height="1254" alt=""></div>
+  </dialog>
+</body>
+</html>
